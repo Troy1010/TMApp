@@ -97,8 +97,9 @@ class JobSearchTab : TaskTab {
         selected.forEach { job ->
             val card = JPanel(BorderLayout(12, 0)).apply {
                 border = BorderFactory.createCompoundBorder(
-                    BorderFactory.createLineBorder(java.awt.Color.LIGHT_GRAY),
+                    BorderFactory.createLineBorder(BudgetValueTheme.secondary, 1),
                     BorderFactory.createEmptyBorder(14, 14, 14, 14))
+                background = BudgetValueTheme.highlight
                 maximumSize = Dimension(Int.MAX_VALUE, 116)
                 alignmentX = JComponent.LEFT_ALIGNMENT
                 add(JPanel().apply {
@@ -125,5 +126,7 @@ class JobSearchTab : TaskTab {
         cards.repaint()
     }
 }
+
+
 
 

@@ -16,6 +16,7 @@ interface TaskTab {
 
 fun main() {
     SwingUtilities.invokeLater {
+        BudgetValueTheme.install()
         val tasks: List<TaskTab> = listOf(JobSearchTab(), AutomationTab())
         val tabs = JTabbedPane()
         tasks.forEach { tabs.addTab(it.title, it.view) }
@@ -28,8 +29,11 @@ fun main() {
             minimumSize = Dimension(660, 460)
             size = Dimension(900, 620)
             setLocationRelativeTo(null)
+            DarkTitleBar.apply(this)
             isVisible = true
         }
         tasks.firstOrNull()?.onOpen()
     }
 }
+
+
