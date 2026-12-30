@@ -8,11 +8,13 @@ Double-click **Start TMApp.vbs**. The launcher builds the current application in
 
 ## Job Search
 
-The tab searches Himalayas for remote technical support, software QA and software development roles eligible for US applicants. It favors entry-level and less-senior titles, showing up to three listings. The title filter narrows the current results. Check the employer's requirements and location restrictions before applying.
+Job Search ranks public listings against your Android, Kotlin, Java, C#, full-stack, testing and troubleshooting background. It includes software engineering, support, QA automation, implementation and solutions roles. Relevant senior titles remain eligible.
 
-Apply opens the listing on Himalayas in your browser. The app does not submit applications. Results are cached locally for six hours in `%USERPROFILE%\.tmapp` to limit API requests. Refresh reuses the cache until it expires. No résumé or personal information is sent to the job API.
+The search covers remote US listings and selected Chicago-area locations. Local listings may require an onsite commute. Check the arrangement, state eligibility, compensation and requirements in the original posting.
 
-Source: https://himalayas.app
+The first page favors a mix of engineering and adjacent roles when suitable matches exist. Use the role and location filters or Next 3 to browse more. Fit ratings are heuristic estimates based on titles and posting text. They do not verify qualifications or predict interviews.
+
+Sources include Himalayas and selected public Greenhouse and Lever employer boards. Results are cached for six hours in `%USERPROFILE%\.tmapp\job-cache-v2`. Reload reuses fresh cached feeds. A status message reports unavailable feeds. Apply opens the source listing in your browser. TMApp does not submit applications or send your résumé to job boards.
 
 ## Automation
 
