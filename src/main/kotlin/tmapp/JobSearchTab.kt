@@ -437,35 +437,77 @@ private fun JobCard(
     val job = match.job
     Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(
         containerColor = MaterialTheme.colorScheme.surfaceContainer), modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(job.title, style = MaterialTheme.typography.titleLarge)
-                    Text(job.company, style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val actionsBesideText = maxWidth >= 820.dp
+            Column(
+                Modifier.fillMaxWidth().padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(job.title, style = MaterialTheme.typography.titleLarge)
+                        Text(job.company, style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    DisableSelection { Button(onClick = { onApply(job.url) }) { Text("Link") } }
                 }
-                Spacer(Modifier.width(12.dp))
-                DisableSelection { Button(onClick = { onApply(job.url) }) { Text("Link") } }
-            }
-            Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.secondaryContainer) {
-                Text("${match.rating} · ${match.family} · ${job.source}", Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
-            }
-            Text(listOf(job.arrangement, job.location.takeUnless { it.equals("United States", true) }.orEmpty(),
-                job.employment.ifBlank { "Type not listed" }, job.salary.ifBlank { "Pay not listed" })
-                .filter { it.isNotBlank() }.joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("Why it fits · ${match.strengths}", style = MaterialTheme.typography.bodyMedium)
-            Text("Check · ${match.cautions}", style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            status?.let { Text(it.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically) {
-                DisableSelection { OutlinedButton(onClick = { onMarkApplied(job) }) { Text("Applied") } }
-                DisableSelection { TextButton(onClick = { onCheckStatus(job) }) { Text("Check status") } }
-                DisableSelection { TextButton(onClick = { onIgnore(job) }) { Text("Ignore") } }
+
+                if (actionsBesideText) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                        JobCardDetails(match, status, Modifier.weight(1f))
+                        Spacer(Modifier.width(16.dp))
+                        JobCardActions(job, Modifier.widthIn(max = 360.dp), onCheckStatus, onMarkApplied, onIgnore)
+                    }
+                } else {
+                    JobCardDetails(match, status, Modifier.fillMaxWidth())
+                    JobCardActions(job, Modifier.fillMaxWidth(), onCheckStatus, onMarkApplied, onIgnore)
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun JobCardDetails(
+    match: JobMatch,
+    status: JobStatusNotice?,
+    modifier: Modifier
+) {
+    val job = match.job
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.secondaryContainer) {
+            Text("${match.rating} · ${match.family} · ${job.source}", Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
+        }
+        Text(listOf(job.arrangement, job.location.takeUnless { it.equals("United States", true) }.orEmpty(),
+            job.employment.ifBlank { "Type not listed" }, job.salary.ifBlank { "Pay not listed" })
+            .filter { it.isNotBlank() }.joinToString(" · "),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Why it fits · ${match.strengths}", style = MaterialTheme.typography.bodyMedium)
+        status?.let { Text(it.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+        Text("Check · ${match.cautions}", style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun JobCardActions(
+    job: Job,
+    modifier: Modifier,
+    onCheckStatus: (Job) -> Unit,
+    onMarkApplied: (Job) -> Unit,
+    onIgnore: (Job) -> Unit
+) {
+    FlowRow(
+        modifier,
+        horizontalArrangement = Arrangement.End,
+        verticalArrangement = Arrangement.Center,
+        maxItemsInEachRow = 3
+    ) {
+            DisableSelection { OutlinedButton(onClick = { onMarkApplied(job) }) { Text("Applied") } }
+            DisableSelection { TextButton(onClick = { onCheckStatus(job) }) { Text("Check status") } }
+            DisableSelection { TextButton(onClick = { onIgnore(job) }) { Text("Ignore") } }
     }
 }
 
