@@ -24,6 +24,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.SwingPanel
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -76,6 +78,7 @@ class JobSearchTab : TaskTab {
     private var statusByUrl by mutableStateOf(emptyMap<String, JobStatusNotice>())
     private var ignoredUrls by mutableStateOf(emptySet<String>())
     private var ignoredJobs by mutableStateOf(emptyList<IgnoredListing>())
+    private var focusIgnoredNoteUrl by mutableStateOf<String?>(null)
     private var appliedListings by mutableStateOf(emptyList<AppliedListing>())
     private var appliedUrls by mutableStateOf(emptySet<String>())
     private var pendingIgnoreUrls by mutableStateOf(emptySet<String>())
@@ -109,12 +112,7 @@ class JobSearchTab : TaskTab {
             val legacyIndex = preferences.getInt("selectedSubTab", 0).coerceIn(0, 3)
             val restoredIndex = savedName?.let { name ->
                 listOf("Base", "Applied", "Ignored", "ChatGPT").indexOf(name).takeIf { it >= 0 }
-            } ?: when (legacyIndex) {
-                1 -> 3 // ChatGPT used to be the second tab.
-                2 -> 1
-                3 -> 2
-                else -> 0
-            }
+            } ?: legacyIndex
             mutableIntStateOf(restoredIndex)
         }
         val scope = rememberCoroutineScope()
@@ -194,6 +192,8 @@ class JobSearchTab : TaskTab {
                                         match.job, ignoredAt = System.currentTimeMillis()
                                     )).sortedByDescending { it.ignoredAt }
                                     pendingIgnoreUrls = pendingIgnoreUrls - url
+                                    focusIgnoredNoteUrl = url
+                                    selectLowerTab(2)
                                     storageError = null
                                     scope.launch {
                                         runCatching { withContext(Dispatchers.IO) { service.ignoreListing(match.job) } }
@@ -306,6 +306,15 @@ class JobSearchTab : TaskTab {
                                         selectLowerTab(3)
                                         statusByUrl = statusByUrl + (job.url to JobStatusNotice(
                                             "Validation prompt sent to ChatGPT. Read the research in the ChatGPT tab."
+                                        ))
+                                    },
+                                    onValidateEvergreen = { job ->
+                                        chatGptRequestId++
+                                        chatGptPrompt = service.evergreenRecruitmentPrompt(job)
+                                        ensureBrowserPanel().ask(chatGptPrompt, chatGptRequestId)
+                                        selectLowerTab(3)
+                                        statusByUrl = statusByUrl + (job.url to JobStatusNotice(
+                                            "Evergreen-recruitment prompt sent to ChatGPT. Read the research in the ChatGPT tab."
                                         ))
                                     },
                                     onApply = { applyUrl -> openUrl(applyUrl) },
@@ -441,6 +450,10 @@ class JobSearchTab : TaskTab {
                                     IgnoredListingCard(
                                         listing = listing,
                                         unignoring = unignoring,
+                                        focusNote = focusIgnoredNoteUrl == job.url,
+                                        onNoteFocusHandled = {
+                                            if (focusIgnoredNoteUrl == job.url) focusIgnoredNoteUrl = null
+                                        },
                                         onUnignore = { pendingUnignoreUrls = pendingUnignoreUrls + job.url },
                                         onOpenListing = { openUrl(job.url) },
                                         onSaveNote = { note ->
@@ -536,6 +549,7 @@ private fun JobCard(
     onGenerateCoverLetter: (Job) -> Unit,
     onCheckStatus: (Job) -> Unit,
     onValidate: (Job) -> Unit,
+    onValidateEvergreen: (Job) -> Unit,
     onApply: (String) -> Unit,
     onMarkApplied: (Job) -> Unit,
     onIgnore: (Job) -> Unit
@@ -563,11 +577,11 @@ private fun JobCard(
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                         JobCardDetails(match, status, Modifier.weight(1f))
                         Spacer(Modifier.width(16.dp))
-                        JobCardActions(job, Modifier.widthIn(max = 420.dp), onGenerateCoverLetter, onCheckStatus, onValidate, onMarkApplied, onIgnore)
+                        JobCardActions(job, Modifier.widthIn(max = 520.dp), onGenerateCoverLetter, onCheckStatus, onValidate, onValidateEvergreen, onMarkApplied, onIgnore)
                     }
                 } else {
                     JobCardDetails(match, status, Modifier.fillMaxWidth())
-                    JobCardActions(job, Modifier.fillMaxWidth(), onGenerateCoverLetter, onCheckStatus, onValidate, onMarkApplied, onIgnore)
+                    JobCardActions(job, Modifier.fillMaxWidth(), onGenerateCoverLetter, onCheckStatus, onValidate, onValidateEvergreen, onMarkApplied, onIgnore)
                 }
             }
         }
@@ -604,6 +618,7 @@ private fun JobCardActions(
     onGenerateCoverLetter: (Job) -> Unit,
     onCheckStatus: (Job) -> Unit,
     onValidate: (Job) -> Unit,
+    onValidateEvergreen: (Job) -> Unit,
     onMarkApplied: (Job) -> Unit,
     onIgnore: (Job) -> Unit
 ) {
@@ -619,6 +634,9 @@ private fun JobCardActions(
                 }
             }
             DisableSelection { OutlinedButton(onClick = { onValidate(job) }) { Text("Validate") } }
+            DisableSelection {
+                OutlinedButton(onClick = { onValidateEvergreen(job) }) { Text("Validate evergreen-recruitment") }
+            }
             DisableSelection { OutlinedButton(onClick = { onMarkApplied(job) }) { Text("Applied") } }
             DisableSelection { TextButton(onClick = { onCheckStatus(job) }) { Text("Check status") } }
             DisableSelection { TextButton(onClick = { onIgnore(job) }) { Text("Ignore") } }
@@ -810,12 +828,22 @@ private fun TaskDueLabel(
 private fun IgnoredListingCard(
     listing: IgnoredListing,
     unignoring: Boolean,
+    focusNote: Boolean,
+    onNoteFocusHandled: () -> Unit,
     onUnignore: () -> Unit,
     onOpenListing: () -> Unit,
     onSaveNote: (String) -> Unit
 ) {
     val job = listing.job
     var note by remember(job.url) { mutableStateOf(listing.note) }
+    val noteFocusRequester = remember(job.url) { FocusRequester() }
+    LaunchedEffect(focusNote) {
+        if (focusNote) {
+            androidx.compose.runtime.withFrameNanos { }
+            noteFocusRequester.requestFocus()
+            onNoteFocusHandled()
+        }
+    }
     val ignoredWhen = if (listing.ignoredAt > 0L) {
         val ignoredDate = Instant.ofEpochMilli(listing.ignoredAt).atZone(ZoneId.systemDefault()).toLocalDate()
         val formattedDate = ignoredDate.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
@@ -852,7 +880,7 @@ private fun IgnoredListingCard(
             OutlinedTextField(
                 value = note,
                 onValueChange = { note = it },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().focusRequester(noteFocusRequester),
                 label = { Text("Why did you ignore this listing?") },
                 minLines = 2,
                 maxLines = 4

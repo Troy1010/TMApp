@@ -202,6 +202,37 @@ class JobSearchService {
         ${job.url}
     """.trimIndent()
 
+    fun evergreenRecruitmentPrompt(job: Job): String = """
+        Analyze the following job listing for **evergreen-recruitment indicators**.
+
+        Investigate whether the company is actively hiring for a specific vacancy or merely collecting resumes for a potential future hiring need.
+
+        Check for:
+
+        - Repeated or recycled job postings.
+        - How long the listing has been active.
+        - Vague descriptions or missing concrete responsibilities.
+        - Language suggesting an ongoing talent pipeline.
+        - Evidence that the position is already filled or not actively being recruited for.
+        - Similar listings appearing across multiple job boards.
+
+        **Requirements:**
+
+        - Research the company and listing where possible.
+        - Distinguish verified evidence from speculation.
+        - Do not assume that a listing is evergreen simply because it has been open for a long time.
+
+        **Response:**
+        Keep your entire response under half a page. Include:
+
+        1. **Verdict:** Likely active vacancy / Possible evergreen listing / Likely evergreen listing / Insufficient evidence.
+        2. **Evidence:** Brief bullet points explaining the indicators found.
+        3. **Confidence:** High / Medium / Low.
+        4. **Recommendation:** Apply / Apply cautiously / Skip.
+
+        Job listing: ${job.url}
+    """.trimIndent()
+
     internal fun coverLetterPrompt(job: Job, profile: CoverLetterProfile = CoverLetterProfile()): String {
         val sources = Gson().toJson(mapOf(
             "resume" to profile.resume(),
