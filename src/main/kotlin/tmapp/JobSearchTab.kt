@@ -360,6 +360,9 @@ class JobSearchTab : TaskTab {
                             items(appliedListings, key = { it.job.url }) { listing ->
                                 AppliedListingCard(
                                     listing = listing,
+                                    onRecruiterContactChange = { contact ->
+                                        updateAppliedListing(listing, listing.copy(recruiterContact = contact), scope)
+                                    },
                                     onOpenListing = { openUrl(listing.job.url) },
                                     onReachOutToRecruiter = { openRecruiterEmail(listing.job) },
                                     onFindRecruiter = {
@@ -646,6 +649,7 @@ private fun JobCardActions(
 @Composable
 private fun AppliedListingCard(
     listing: AppliedListing,
+    onRecruiterContactChange: (String) -> Unit,
     onOpenListing: () -> Unit,
     onReachOutToRecruiter: () -> Unit,
     onFindRecruiter: () -> Unit,
@@ -694,6 +698,14 @@ private fun AppliedListingCard(
               OutlinedButton(onClick = onReachOutToRecruiter) { Text("Email recruiter") }
               OutlinedButton(onClick = { showNotImplemented = true }) { Text("Follow-up") }
           }
+          OutlinedTextField(
+              value = listing.recruiterContact.orEmpty(),
+              onValueChange = onRecruiterContactChange,
+              label = { Text("Recruiter email or contact info") },
+              modifier = Modifier.fillMaxWidth(),
+              minLines = 2,
+              maxLines = 3
+          )
           Surface(
               shape = RoundedCornerShape(12.dp),
               color = MaterialTheme.colorScheme.surfaceContainerLow,
