@@ -8,6 +8,8 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -17,8 +19,16 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.SwingPanel
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -66,6 +76,7 @@ class JobSearchTab : TaskTab {
     private var appliedListings by mutableStateOf(emptyList<AppliedListing>())
     private var appliedUrls by mutableStateOf(emptySet<String>())
     private var pendingIgnoreUrls by mutableStateOf(emptySet<String>())
+    private var pendingAppliedListings by mutableStateOf(emptyMap<String, AppliedListing>())
     private var animatedEntryUrls by mutableStateOf(emptySet<String>())
     private var pendingUnignoreUrls by mutableStateOf(emptySet<String>())
     private var storageError by mutableStateOf<String?>(null)
@@ -122,7 +133,7 @@ class JobSearchTab : TaskTab {
         val rankedMatches = remember(results, filter, family, location) {
             JobMatcher.select(results?.jobs.orEmpty(), filter, family, location)
         }
-        val matches = remember(rankedMatches, ignoredUrls) {
+        val matches = remember(rankedMatches, ignoredUrls, appliedUrls) {
             rankedMatches.filterNot { it.job.url in ignoredUrls || it.job.url in appliedUrls }
         }
         val pages = maxOf(1, (matches.size + 2) / 3)
@@ -165,15 +176,19 @@ class JobSearchTab : TaskTab {
                             val animateOnEntry = url in animatedEntryUrls
                             val visibility = remember(url) { MutableTransitionState(!animateOnEntry) }
                             val pendingIgnore = url in pendingIgnoreUrls
-                            LaunchedEffect(pendingIgnore, url in ignoredUrls) {
-                                visibility.targetState = !pendingIgnore && url !in ignoredUrls
+                            val pendingApplied = pendingAppliedListings[url]
+                            LaunchedEffect(pendingIgnore, pendingApplied, url in ignoredUrls, url in appliedUrls) {
+                                visibility.targetState = !pendingIgnore && pendingApplied == null &&
+                                    url !in ignoredUrls && url !in appliedUrls
                             }
-                            LaunchedEffect(visibility.currentState, visibility.isIdle, pendingIgnore, animateOnEntry) {
+                            LaunchedEffect(
+                                visibility.currentState, visibility.isIdle, pendingIgnore, pendingApplied, animateOnEntry
+                            ) {
                                 if (!visibility.currentState && visibility.isIdle && pendingIgnore) {
                                     val currentPageUrls = matches.drop(currentPage * 3).take(3).map { it.job.url }.toSet()
                                     val nextIgnoredUrls = ignoredUrls + url
                                     val promotedUrls = rankedMatches
-                                        .filterNot { it.job.url in nextIgnoredUrls }
+                                        .filterNot { it.job.url in nextIgnoredUrls || it.job.url in appliedUrls }
                                         .drop(currentPage * 3).take(3)
                                         .map { it.job.url }
                                         .filterNot { it in currentPageUrls }
@@ -185,6 +200,28 @@ class JobSearchTab : TaskTab {
                                     scope.launch {
                                         runCatching { withContext(Dispatchers.IO) { service.ignoreListing(match.job) } }
                                             .onFailure { storageError = "This listing was hidden, but TMApp couldn't save the ignore preference." }
+                                    }
+                                } else if (!visibility.currentState && visibility.isIdle && pendingApplied != null) {
+                                    val currentPageUrls = matches.drop(currentPage * 3).take(3).map { it.job.url }.toSet()
+                                    val nextAppliedUrls = appliedUrls + url
+                                    val promotedUrls = rankedMatches
+                                        .filterNot { it.job.url in ignoredUrls || it.job.url in nextAppliedUrls }
+                                        .drop(currentPage * 3).take(3)
+                                        .map { it.job.url }
+                                        .filterNot { it in currentPageUrls }
+                                    animatedEntryUrls = animatedEntryUrls + promotedUrls
+                                    appliedListings = listOf(pendingApplied) + appliedListings.filterNot { it.job.url == url }
+                                    appliedUrls = nextAppliedUrls
+                                    pendingAppliedListings = pendingAppliedListings - url
+                                    storageError = null
+                                    scope.launch {
+                                        runCatching {
+                                            withContext(Dispatchers.IO) { service.saveAppliedListing(pendingApplied) }
+                                        }.onFailure {
+                                            appliedListings = appliedListings.filterNot { it.job.url == url }
+                                            appliedUrls = appliedUrls - url
+                                            storageError = "The listing disappeared, but TMApp couldn't save it as applied."
+                                        }
                                     }
                                 } else if (visibility.currentState && visibility.isIdle && animateOnEntry) {
                                     animatedEntryUrls = animatedEntryUrls - url
@@ -210,17 +247,9 @@ class JobSearchTab : TaskTab {
                                     },
                                     onApply = { applyUrl -> openUrl(applyUrl) },
                                     onMarkApplied = { appliedJob ->
-                                        val applied = AppliedListing(appliedJob, System.currentTimeMillis())
-                                        appliedListings = listOf(applied) + appliedListings.filterNot { it.job.url == appliedJob.url }
-                                        appliedUrls = appliedUrls + appliedJob.url
-                                        storageError = null
-                                        scope.launch {
-                                            runCatching { withContext(Dispatchers.IO) { service.saveAppliedListing(applied) } }
-                                                .onFailure {
-                                                    appliedListings = appliedListings.filterNot { it.job.url == appliedJob.url }
-                                                    appliedUrls = appliedUrls - appliedJob.url
-                                                    storageError = "TMApp couldn't save this applied listing."
-                                                }
+                                        if (appliedJob.url !in appliedUrls && appliedJob.url !in pendingAppliedListings) {
+                                            val applied = AppliedListing(appliedJob, System.currentTimeMillis())
+                                            pendingAppliedListings = pendingAppliedListings + (appliedJob.url to applied)
                                         }
                                     },
                                     onIgnore = { ignoredJob ->
@@ -277,6 +306,20 @@ class JobSearchTab : TaskTab {
                                         updateAppliedListing(
                                             listing,
                                             listing.copy(followUpComplete = !listing.followUpComplete),
+                                            scope
+                                        )
+                                    },
+                                    onToggleReachedOutSkipped = {
+                                        updateAppliedListing(
+                                            listing,
+                                            listing.copy(reachedOutSkipped = !listing.reachedOutSkipped),
+                                            scope
+                                        )
+                                    },
+                                    onToggleFollowUpSkipped = {
+                                        updateAppliedListing(
+                                            listing,
+                                            listing.copy(followUpSkipped = !listing.followUpSkipped),
                                             scope
                                         )
                                     },
@@ -519,6 +562,8 @@ private fun AppliedListingCard(
     onFindRecruiter: () -> Unit,
     onToggleReachedOut: () -> Unit,
     onToggleFollowUp: () -> Unit,
+    onToggleReachedOutSkipped: () -> Unit,
+    onToggleFollowUpSkipped: () -> Unit,
     onUnmarkApplied: () -> Unit
 ) {
     var showNotImplemented by remember { mutableStateOf(false) }
@@ -566,18 +611,26 @@ private fun AppliedListingCard(
               border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
           ) {
               Column(Modifier.padding(end = 16.dp)) {
-                  Row(verticalAlignment = Alignment.CenterVertically) {
-                      Checkbox(checked = listing.reachedOut, onCheckedChange = { onToggleReachedOut() })
-                      Text("Reached out to recruiter", style = MaterialTheme.typography.bodyMedium)
-                      Spacer(Modifier.width(8.dp))
-                      TaskDueLabel(appliedLocalDate, earliestDay = 0, latestDay = 0, completed = listing.reachedOut)
-                  }
-                  Row(verticalAlignment = Alignment.CenterVertically) {
-                      Checkbox(checked = listing.followUpComplete, onCheckedChange = { onToggleFollowUp() })
-                      Text("Follow-up", style = MaterialTheme.typography.bodyMedium)
-                      Spacer(Modifier.width(8.dp))
-                      TaskDueLabel(appliedLocalDate, earliestDay = 6, latestDay = 8, completed = listing.followUpComplete)
-                  }
+                  AppliedTaskRow(
+                      label = "Reached out to recruiter",
+                      appliedDate = appliedLocalDate,
+                      earliestDay = 0,
+                      latestDay = 0,
+                      checked = listing.reachedOut,
+                      skipped = listing.reachedOutSkipped,
+                      onCheckedChange = onToggleReachedOut,
+                      onToggleSkipped = onToggleReachedOutSkipped
+                  )
+                  AppliedTaskRow(
+                      label = "Follow-up",
+                      appliedDate = appliedLocalDate,
+                      earliestDay = 6,
+                      latestDay = 8,
+                      checked = listing.followUpComplete,
+                      skipped = listing.followUpSkipped,
+                      onCheckedChange = onToggleFollowUp,
+                      onToggleSkipped = onToggleFollowUpSkipped
+                  )
               }
           }
         }
@@ -594,11 +647,80 @@ private fun AppliedListingCard(
 }
 
 @Composable
-private fun TaskDueLabel(appliedDate: LocalDate, earliestDay: Int, latestDay: Int, completed: Boolean) {
+@OptIn(ExperimentalComposeUiApi::class)
+private fun AppliedTaskRow(
+    label: String,
+    appliedDate: LocalDate,
+    earliestDay: Int,
+    latestDay: Int,
+    checked: Boolean,
+    skipped: Boolean,
+    onCheckedChange: () -> Unit,
+    onToggleSkipped: () -> Unit
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    Box(
+        Modifier.pointerInput(skipped) {
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    if (event.type == PointerEventType.Press && event.button == PointerButton.Secondary) {
+                        menuExpanded = true
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            }
+        }
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (skipped) {
+                Box(Modifier.size(48.dp).clickable { onToggleSkipped() }, contentAlignment = Alignment.Center) {
+                    Canvas(Modifier.size(18.dp)) {
+                        drawRoundRect(
+                            color = Color(0xFF858585),
+                            cornerRadius = CornerRadius(3.dp.toPx())
+                        )
+                        drawLine(
+                            color = Color(0xFF303030),
+                            start = Offset(size.width * 0.28f, size.height / 2),
+                            end = Offset(size.width * 0.72f, size.height / 2),
+                            strokeWidth = 2.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                    }
+                }
+            } else {
+                Checkbox(checked = checked, onCheckedChange = { onCheckedChange() })
+            }
+            Text(label, style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.width(8.dp))
+            TaskDueLabel(appliedDate, earliestDay, latestDay, checked, skipped)
+        }
+        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+            DropdownMenuItem(
+                text = { Text(if (skipped) "Restore task" else "Skip") },
+                onClick = {
+                    menuExpanded = false
+                    onToggleSkipped()
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun TaskDueLabel(
+    appliedDate: LocalDate,
+    earliestDay: Int,
+    latestDay: Int,
+    completed: Boolean,
+    skipped: Boolean
+) {
     val today = LocalDate.now()
     val earliestDate = appliedDate.plusDays(earliestDay.toLong())
     val latestDate = appliedDate.plusDays(latestDay.toLong())
     val (label, color) = when {
+        skipped -> "Skipped" to Color(0xFFB0B0B0)
         completed -> "Done" to Color(0xFF66BB6A)
         today.isBefore(earliestDate) -> {
             val days = ChronoUnit.DAYS.between(today, earliestDate)

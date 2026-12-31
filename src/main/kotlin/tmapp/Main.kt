@@ -65,10 +65,10 @@ private class BroadStatusTab : TaskTab {
                 val appliedDate = java.time.Instant.ofEpochMilli(listing.appliedAt)
                     .atZone(java.time.ZoneId.systemDefault()).toLocalDate()
                 buildList {
-                    if (!listing.reachedOut) add(AppliedTaskReminder(
+                    if (!listing.reachedOut && !listing.reachedOutSkipped) add(AppliedTaskReminder(
                         listing.job.company, listing.job.title, "Reached out to recruiter", appliedDate, appliedDate
                     ))
-                    if (!listing.followUpComplete) add(AppliedTaskReminder(
+                    if (!listing.followUpComplete && !listing.followUpSkipped) add(AppliedTaskReminder(
                         listing.job.company, listing.job.title, "Follow-up",
                         appliedDate.plusDays(6), appliedDate.plusDays(8)
                     ))

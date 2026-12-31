@@ -20,7 +20,9 @@ data class AppliedListing(
     val job: Job,
     val appliedAt: Long,
     val reachedOut: Boolean = false,
-    val followUpComplete: Boolean = false
+    val followUpComplete: Boolean = false,
+    val reachedOutSkipped: Boolean = false,
+    val followUpSkipped: Boolean = false
 )
 data class IgnoredListing(val job: Job, val note: String = "")
 
