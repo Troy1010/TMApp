@@ -29,9 +29,11 @@ import java.awt.Dimension
 import java.awt.Font
 import java.nio.file.Path
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.time.temporal.ChronoUnit
 import java.util.prefs.Preferences
 import javax.swing.JLabel
 import javax.swing.JPanel
@@ -86,15 +88,25 @@ class JobSearchTab : TaskTab {
         var filter by rememberSaveable { mutableStateOf("") }
         var page by rememberSaveable { mutableIntStateOf(0) }
         var lowerTab by rememberSaveable {
-            mutableIntStateOf(preferences.getInt("selectedSubTab", 0).coerceIn(0, 3))
+            val savedName = preferences.get("selectedSubTabName", null)
+            val legacyIndex = preferences.getInt("selectedSubTab", 0).coerceIn(0, 3)
+            val restoredIndex = savedName?.let { name ->
+                listOf("Base", "Applied", "Ignored", "ChatGPT").indexOf(name).takeIf { it >= 0 }
+            } ?: when (legacyIndex) {
+                1 -> 3 // ChatGPT used to be the second tab.
+                2 -> 1
+                3 -> 2
+                else -> 0
+            }
+            mutableIntStateOf(restoredIndex)
         }
         val scope = rememberCoroutineScope()
         fun selectLowerTab(index: Int) {
             lowerTab = index
-            preferences.putInt("selectedSubTab", index)
+            preferences.put("selectedSubTabName", listOf("Base", "Applied", "Ignored", "ChatGPT")[index])
         }
         LaunchedEffect(lowerTab) {
-            if (lowerTab == 1) ensureBrowserPanel()
+            if (lowerTab == 3) ensureBrowserPanel()
         }
         LaunchedEffect(Unit) {
             ignoredJobs = withContext(Dispatchers.IO) { service.loadIgnoredListings() }
@@ -115,11 +127,9 @@ class JobSearchTab : TaskTab {
         Column(Modifier.fillMaxSize()) {
             ScrollableTabRow(selectedTabIndex = lowerTab, edgePadding = 0.dp) {
                 Tab(selected = lowerTab == 0, onClick = { selectLowerTab(0) }, text = { Text("Base") })
-                Tab(selected = lowerTab == 1, onClick = {
-                    selectLowerTab(1)
-                }, text = { Text("ChatGPT") })
-                Tab(selected = lowerTab == 2, onClick = { selectLowerTab(2) }, text = { Text("Applied") })
-                Tab(selected = lowerTab == 3, onClick = { selectLowerTab(3) }, text = { Text("Ignored") })
+                Tab(selected = lowerTab == 1, onClick = { selectLowerTab(1) }, text = { Text("Applied") })
+                Tab(selected = lowerTab == 2, onClick = { selectLowerTab(2) }, text = { Text("Ignored") })
+                Tab(selected = lowerTab == 3, onClick = { selectLowerTab(3) }, text = { Text("ChatGPT") })
             }
             when (lowerTab) {
                 0 -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -189,7 +199,7 @@ class JobSearchTab : TaskTab {
                                         chatGptRequestId++
                                         chatGptPrompt = service.chatGptPrompt(job)
                                         ensureBrowserPanel().ask(chatGptPrompt, chatGptRequestId)
-                                        selectLowerTab(1)
+                                        selectLowerTab(3)
                                         statusByUrl = statusByUrl + (job.url to JobStatusNotice(
                                             "Prompt sent. Read ChatGPT's reply in the ChatGPT tab, then return to Base."
                                         ))
@@ -223,7 +233,7 @@ class JobSearchTab : TaskTab {
                         TextButton(onClick = { page = currentPage + 1 }, enabled = currentPage + 1 < pages) { Text("Next 3") }
                     }
                 }
-                1 -> Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                3 -> Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text("ChatGPT", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                         Text("Read the response here. TMApp will not interpret it automatically.",
@@ -238,7 +248,7 @@ class JobSearchTab : TaskTab {
                         )
                     }
                 }
-                2 -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                1 -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Applied", style = MaterialTheme.typography.headlineMedium)
                     storageError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                     if (appliedListings.isEmpty()) {
@@ -268,7 +278,7 @@ class JobSearchTab : TaskTab {
                         }
                     }
                 }
-                else -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                2 -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Ignored listings", style = MaterialTheme.typography.headlineMedium)
                     storageError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                     if (ignoredJobs.isEmpty()) {
@@ -392,20 +402,28 @@ private fun AppliedListingCard(
     onOpenListing: () -> Unit,
     onUnmarkApplied: () -> Unit
 ) {
+    var showNotImplemented by remember { mutableStateOf(false) }
     val job = listing.job
-    val appliedDate = Instant.ofEpochMilli(listing.appliedAt).atZone(ZoneId.systemDefault())
-        .toLocalDate().format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
+    val appliedLocalDate = Instant.ofEpochMilli(listing.appliedAt).atZone(ZoneId.systemDefault()).toLocalDate()
+    val appliedDate = appliedLocalDate.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
+    val daysSinceApplied = ChronoUnit.DAYS.between(appliedLocalDate, LocalDate.now())
+    val relativeAppliedDate = when {
+        daysSinceApplied < 0 -> "in ${-daysSinceApplied} day${if (daysSinceApplied == -1L) "" else "s"}"
+        daysSinceApplied == 0L -> "today"
+        else -> "$daysSinceApplied day${if (daysSinceApplied == 1L) "" else "s"} ago"
+    }
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.Top) {
+        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(job.title, style = MaterialTheme.typography.titleLarge)
                 if (job.company.isNotBlank()) Text(job.company, style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Applied $appliedDate", style = MaterialTheme.typography.bodySmall,
+                Text("Applied $appliedDate · $relativeAppliedDate", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val details = listOf(job.arrangement, job.location, job.employment, job.salary)
                     .filter { it.isNotBlank() && !it.equals("United States", true) }.joinToString(" · ")
@@ -417,7 +435,21 @@ private fun AppliedListingCard(
                 DisableSelection { Button(onClick = onOpenListing) { Text("Link") } }
                 TextButton(onClick = onUnmarkApplied) { Text("Unmark") }
             }
+          }
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              OutlinedButton(onClick = { showNotImplemented = true }) { Text("Reach out to job recruiter") }
+              OutlinedButton(onClick = { showNotImplemented = true }) { Text("1 week follow-up") }
+          }
         }
+    }
+    if (showNotImplemented) {
+        AlertDialog(
+            onDismissRequest = { showNotImplemented = false },
+            text = { Text("Not yet implemented") },
+            confirmButton = {
+                TextButton(onClick = { showNotImplemented = false }) { Text("OK") }
+            }
+        )
     }
 }
 
