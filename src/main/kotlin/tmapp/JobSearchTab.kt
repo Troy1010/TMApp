@@ -1,163 +1,142 @@
 package tmapp
 
-import java.awt.BorderLayout
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.awt.Desktop
-import java.awt.Dimension
-import java.awt.FlowLayout
-import java.awt.Font
 import java.net.URI
-import javax.swing.*
 
 class JobSearchTab : TaskTab {
     override val title = "Job Search"
     private val service = JobSearchService()
-    private val filter = JTextField(18)
-    private val family = JComboBox(arrayOf("All roles", "Android", "Software engineering", "Support", "QA automation", "Implementation / solutions"))
-    private val locationFilter = JComboBox(arrayOf("All locations", "Remote", "Local"))
-    private val status = JLabel("Loading job sources…")
-    private val cards = JPanel().apply { layout = BoxLayout(this, BoxLayout.Y_AXIS) }
-    private val refresh = JButton("Reload")
-    private val previous = JButton("Previous")
-    private val next = JButton("Next 3")
-    private val pageLabel = JLabel()
-    private var jobs: List<Job> = emptyList()
-    private var page = 0
-    private var started = false
-    private var unavailable = 0
+    private var results by mutableStateOf<SearchResults?>(null)
+    private var loading by mutableStateOf(false)
+    private var error by mutableStateOf<String?>(null)
+    private var browserError by mutableStateOf<String?>(null)
 
-    override val view: JComponent = JPanel(BorderLayout(12, 12)).apply {
-        border = BorderFactory.createEmptyBorder(18, 18, 18, 18)
-        add(JPanel().apply {
-            layout = BoxLayout(this, BoxLayout.Y_AXIS)
-            add(JLabel("Job Search").apply { font = font.deriveFont(Font.BOLD, 24f) })
-            add(Box.createVerticalStrut(8))
-            add(JPanel(FlowLayout(FlowLayout.LEFT, 8, 2)).apply {
-                add(family)
-                add(locationFilter)
-            })
-            add(JPanel(FlowLayout(FlowLayout.LEFT, 8, 2)).apply {
-                add(JLabel("Filter"))
-                add(filter)
-                add(refresh)
-            })
-            add(status)
-        }, BorderLayout.NORTH)
-        add(JScrollPane(cards).apply { border = BorderFactory.createEmptyBorder() }, BorderLayout.CENTER)
-        add(JPanel(FlowLayout(FlowLayout.RIGHT)).apply {
-            add(pageLabel)
-            add(previous)
-            add(next)
-        }, BorderLayout.SOUTH)
+    private suspend fun load() {
+        if (loading) return
+        loading = true
+        error = null
+        try {
+            results = withContext(Dispatchers.IO) { service.load() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            error = "Job boards are unavailable. Check your connection and reload."
+        } finally {
+            loading = false
+        }
     }
 
-    init {
-        refresh.addActionListener { load() }
-        family.addActionListener { resetPage() }
-        locationFilter.addActionListener { resetPage() }
-        filter.document.addDocumentListener(object : javax.swing.event.DocumentListener {
-            override fun insertUpdate(e: javax.swing.event.DocumentEvent) = resetPage()
-            override fun removeUpdate(e: javax.swing.event.DocumentEvent) = resetPage()
-            override fun changedUpdate(e: javax.swing.event.DocumentEvent) = resetPage()
-        })
-        previous.addActionListener { if (page > 0) { page--; render() } }
-        next.addActionListener { page++; render() }
-        previous.isEnabled = false
-        next.isEnabled = false
-    }
-
-    override fun onOpen() {
-        if (!started) { started = true; load() }
-    }
-
-    private fun resetPage() { page = 0; render() }
-
-    private fun load() {
-        refresh.isEnabled = false
-        status.text = "Searching public job boards…"
-        object : SwingWorker<SearchResults, Unit>() {
-            override fun doInBackground() = service.load()
-            override fun done() {
-                try {
-                    val result = get()
-                    jobs = result.jobs
-                    unavailable = result.unavailable.size
-                    page = 0
-                    render()
-                } catch (_: Exception) {
-                    status.text = "Job boards unavailable. Check your connection and reload."
-                } finally {
-                    refresh.isEnabled = true
-                }
-            }
-        }.execute()
-    }
-
-    private fun render() {
-        val matches = JobMatcher.select(jobs, filter.text, family.selectedItem as String, locationFilter.selectedItem as String)
+    @Composable
+    override fun Content() {
+        var family by rememberSaveable { mutableStateOf("All roles") }
+        var location by rememberSaveable { mutableStateOf("All locations") }
+        var filter by rememberSaveable { mutableStateOf("") }
+        var page by rememberSaveable { mutableIntStateOf(0) }
+        val scope = rememberCoroutineScope()
+        LaunchedEffect(Unit) { if (results == null) load() }
+        val matches = remember(results, filter, family, location) {
+            JobMatcher.select(results?.jobs.orEmpty(), filter, family, location)
+        }
         val pages = maxOf(1, (matches.size + 2) / 3)
-        page = page.coerceIn(0, pages - 1)
-        cards.removeAll()
-        matches.drop(page * 3).take(3).forEach { match ->
-            cards.add(card(match))
-            cards.add(Box.createVerticalStrut(10))
-        }
-        status.text = "${matches.size} matches · Remote or Chicago-area · Ranked by fit" +
-            if (unavailable > 0) " · $unavailable feed(s) unavailable" else ""
-        pageLabel.text = "Page ${page + 1} of $pages"
-        previous.isEnabled = page > 0
-        next.isEnabled = page + 1 < pages
-        cards.revalidate()
-        cards.repaint()
-    }
+        val currentPage = page.coerceIn(0, pages - 1)
 
-    private fun card(match: JobMatch): JPanel = JPanel(BorderLayout(12, 4)).apply {
-        val job = match.job
-        background = BudgetValueTheme.highlight
-        border = BorderFactory.createCompoundBorder(
-            BorderFactory.createLineBorder(BudgetValueTheme.secondary),
-            BorderFactory.createEmptyBorder(12, 12, 12, 12))
-        alignmentX = JComponent.LEFT_ALIGNMENT
-        val details = JPanel().apply {
-            background = BudgetValueTheme.highlight
-            layout = BoxLayout(this, BoxLayout.Y_AXIS)
-            add(wrapped("${job.title} · ${job.company}").apply {
-                font = font.deriveFont(Font.BOLD, 17f)
-            })
-            add(JLabel("${match.rating} · ${match.family} · ${job.source}"))
-            add(wrapped(listOf(job.arrangement, job.location, job.employment.ifBlank { "Type not listed" },
-                job.salary.ifBlank { "Pay not listed" }).joinToString(" · ")))
-            add(Box.createVerticalStrut(4))
-            add(wrapped("Why it fits — ${match.strengths}"))
-            add(wrapped("Check — ${match.cautions}"))
-        }
-        add(details, BorderLayout.CENTER)
-        add(JButton("Apply").apply {
-            addActionListener {
-                try {
-                    Desktop.getDesktop().browse(URI.create(job.url))
-                } catch (_: Exception) {
-                    JOptionPane.showMessageDialog(view, "Could not open browser. Listing: ${job.url}")
+        Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Job Search", style = MaterialTheme.typography.headlineMedium)
+            Text("Remote and Chicago-area opportunities ranked for your background",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Choice(family, listOf("All roles", "Android", "Software engineering", "Support", "QA automation", "Implementation / solutions")) {
+                    family = it; page = 0
+                }
+                Choice(location, listOf("All locations", "Remote", "Local")) { location = it; page = 0 }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(filter, { filter = it; page = 0 }, Modifier.weight(1f),
+                    label = { Text("Filter title, company or location") }, singleLine = true)
+                FilledTonalButton(onClick = { scope.launch { load() } }, enabled = !loading) { Text("Reload") }
+            }
+            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            val unavailable = results?.unavailable?.size ?: 0
+            Text(if (loading) "Searching public job boards…" else "${matches.size} matches" +
+                if (unavailable > 0) " · $unavailable feeds unavailable" else "",
+                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(matches.drop(currentPage * 3).take(3), key = { it.job.url }) { match ->
+                    JobCard(match) { url ->
+                        try { Desktop.getDesktop().browse(URI.create(url)) }
+                        catch (_: Exception) { browserError = url }
+                    }
                 }
             }
-        }, BorderLayout.EAST)
-        maximumSize = Dimension(Int.MAX_VALUE, preferredSize.height)
-    }
-
-    private fun wrapped(value: String): JTextArea = JTextArea(value).apply {
-        isEditable = false
-        isFocusable = false
-        lineWrap = true
-        wrapStyleWord = true
-        background = BudgetValueTheme.highlight
-        foreground = BudgetValueTheme.foreground
-        font = UIManager.getFont("Label.font")
-        border = BorderFactory.createEmptyBorder(2, 0, 2, 0)
-        columns = 60
-        rows = 0
-        size = Dimension(540, Short.MAX_VALUE.toInt())
-        alignmentX = JComponent.LEFT_ALIGNMENT
-        maximumSize = Dimension(Int.MAX_VALUE, preferredSize.height)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                Text("Page ${currentPage + 1} of $pages", style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.width(12.dp))
+                TextButton(onClick = { page = currentPage - 1 }, enabled = currentPage > 0) { Text("Previous") }
+                TextButton(onClick = { page = currentPage + 1 }, enabled = currentPage + 1 < pages) { Text("Next 3") }
+            }
+        }
+        browserError?.let { url ->
+            AlertDialog(onDismissRequest = { browserError = null }, title = { Text("Could not open browser") },
+                text = { Text(url) }, confirmButton = { TextButton(onClick = { browserError = null }) { Text("Close") } })
+        }
     }
 }
 
+@Composable
+private fun Choice(value: String, options: List<String>, onSelect: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(onClick = { expanded = true }) { Text("$value ▾") }
+        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { option ->
+                DropdownMenuItem(text = { Text(option) }, onClick = { onSelect(option); expanded = false })
+            }
+        }
+    }
+}
 
+@Composable
+private fun JobCard(match: JobMatch, onApply: (String) -> Unit) {
+    val job = match.job
+    Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(
+        containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    Text(job.title, style = MaterialTheme.typography.titleLarge)
+                    Text(job.company, style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.width(12.dp))
+                Button(onClick = { onApply(job.url) }) { Text("Apply") }
+            }
+            Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.secondaryContainer) {
+                Text("${match.rating} · ${match.family} · ${job.source}",
+                    Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
+            }
+            Text(listOf(job.arrangement, job.location, job.employment.ifBlank { "Type not listed" },
+                job.salary.ifBlank { "Pay not listed" }).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Why it fits · ${match.strengths}", style = MaterialTheme.typography.bodyMedium)
+            Text("Check · ${match.cautions}", style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}

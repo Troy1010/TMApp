@@ -1,6 +1,6 @@
 # TMApp
 
-A personal Kotlin/JVM desktop workspace with task tabs.
+A personal Kotlin/JVM desktop workspace with Material 3 task tabs, built with Compose Desktop.
 
 ## Start on Windows
 
@@ -29,5 +29,6 @@ Use the Automation tab to choose an AutoHotkey executable and a trusted .ahk scr
 .\gradlew.bat run
 ```
 
-New tabs implement `TaskTab` and are registered in `Main.kt`.
+New tabs implement the composable `TaskTab.Content()` and are registered in `Main.kt`. Shared Material 3 colors live in `BudgetValueTheme.kt`.
+
 

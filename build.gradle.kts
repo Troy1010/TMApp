@@ -1,13 +1,19 @@
 plugins {
     kotlin("jvm") version "2.2.20"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.2.20"
+    id("org.jetbrains.compose") version "1.9.0"
     application
 }
 
 repositories {
+    google()
     mavenCentral()
 }
 
 dependencies {
+    implementation(compose.desktop.currentOs)
+    implementation(compose.material3)
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("net.java.dev.jna:jna:5.14.0")
 }
@@ -20,3 +26,15 @@ application {
     mainClass.set("tmapp.MainKt")
 }
 
+
+distributions {
+    main {
+        contents {
+            // Compose 1.9 publishes an empty JetBrains bridge with the same
+            // filename as the AndroidX runtime. Ship the actual runtime jar.
+            eachFile {
+                if (name == "runtime-desktop-1.9.0.jar" && file.length() < 1024) exclude()
+            }
+        }
+    }
+}

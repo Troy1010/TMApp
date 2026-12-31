@@ -29,8 +29,8 @@ object DarkTitleBar {
 
             // Windows 11 supports explicit caption and text colors (COLORREF format).
             fun colorRef(color: Color) = color.red or (color.green shl 8) or (color.blue shl 16)
-            setAttribute(35, colorRef(BudgetValueTheme.highlight))
-            setAttribute(36, colorRef(BudgetValueTheme.foreground))
+            setAttribute(35, colorRef(BudgetValueTheme.caption))
+            setAttribute(36, colorRef(BudgetValueTheme.captionText))
         } catch (_: Exception) {
             // Keep the system title bar if the native API is unavailable.
         } catch (_: LinkageError) {
@@ -38,3 +38,4 @@ object DarkTitleBar {
         }
     }
 }
+
