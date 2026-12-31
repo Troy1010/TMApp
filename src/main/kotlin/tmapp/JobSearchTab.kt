@@ -355,21 +355,14 @@ private fun JobCard(
     Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(
         containerColor = MaterialTheme.colorScheme.surfaceContainer), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.Top) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(job.title, style = MaterialTheme.typography.titleLarge)
                     Text(job.company, style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Spacer(Modifier.width(12.dp))
-                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    DisableSelection { Button(onClick = { onApply(job.url) }) { Text("Link") } }
-                    DisableSelection { OutlinedButton(onClick = { onMarkApplied(job) }) { Text("Applied") } }
-                    DisableSelection {
-                        TextButton(onClick = { onCheckStatus(job) }) { Text("Check status") }
-                        TextButton(onClick = { onIgnore(job) }) { Text("Ignore") }
-                    }
-                }
+                DisableSelection { Button(onClick = { onApply(job.url) }) { Text("Link") } }
             }
             Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.secondaryContainer) {
                 Text("${match.rating} · ${match.family} · ${job.source}", Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
@@ -383,6 +376,12 @@ private fun JobCard(
             Text("Check · ${match.cautions}", style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             status?.let { Text(it.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically) {
+                DisableSelection { OutlinedButton(onClick = { onMarkApplied(job) }) { Text("Applied") } }
+                DisableSelection { TextButton(onClick = { onCheckStatus(job) }) { Text("Check Status (ChatGPT)") } }
+                DisableSelection { TextButton(onClick = { onIgnore(job) }) { Text("Ignore") } }
+            }
         }
     }
 }
