@@ -22,10 +22,6 @@ Sources include Himalayas and selected public Greenhouse and Lever employer boar
 
 Job Search has a second tab row: **Base** contains listings and filters, and **ChatGPT** contains the embedded browser. **Check status** sends a prompt for that listing and switches to ChatGPT so you can read the response yourself. Return to Base when you are ready. The prompt includes the job title, company, and public posting URL. ChatGPT's sign-in session is stored locally in `%USERPROFILE%\.tmapp\chatgpt-browser`. Sign in inside the panel the first time if needed. TMApp does not use an API key or send your résumé for this check. The Chromium runtime downloads on first use and is cached in `%USERPROFILE%\.tmapp\jcef-runtime`.
 
-## Automation
-
-Use the Automation tab to choose an AutoHotkey executable and a trusted .ahk script. Your existing `C:\TMLocal\Coding\AutoHotkey\Keyset_TM.ahk` is an optional script choice. Launch script starts it only when you press the button. The selected paths are saved locally.
-
 ## Development
 
 ```powershell

@@ -18,9 +18,18 @@ interface TaskTab {
     @Composable fun Content()
 }
 
+private class BroadStatusTab : TaskTab {
+    override val title = "Broad Status"
+
+    @Composable
+    override fun Content() {
+        Box(Modifier.fillMaxSize())
+    }
+}
+
 @Composable
 private fun Workspace() {
-    val tasks = remember { listOf(JobSearchTab(), AutomationTab()) }
+    val tasks = remember { listOf(BroadStatusTab(), JobSearchTab()) }
     var selected by rememberSaveable { mutableIntStateOf(0) }
     val stateHolder = rememberSaveableStateHolder()
     SelectionContainer {
