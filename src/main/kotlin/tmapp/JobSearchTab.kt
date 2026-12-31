@@ -299,7 +299,7 @@ private fun JobCard(
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Button(onClick = { onApply(job.url) }) { Text("Link") }
+                    DisableSelection { Button(onClick = { onApply(job.url) }) { Text("Link") } }
                     DisableSelection {
                         TextButton(onClick = { onCheckStatus(job) }) { Text("Check status") }
                         TextButton(onClick = { onIgnore(job) }) { Text("Ignore") }
