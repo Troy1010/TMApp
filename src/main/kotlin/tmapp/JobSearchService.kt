@@ -16,6 +16,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 
 data class SearchResults(val jobs: List<Job>, val unavailable: List<String>)
+data class AppliedListing(val job: Job, val appliedAt: Long)
 
 class JobSearchService {
     private val cacheDir = Path.of(System.getProperty("user.home"), ".tmapp", "job-cache-v2")
@@ -24,6 +25,8 @@ class JobSearchService {
     private val ttl = Duration.ofHours(6).toMillis()
     private val ignoredListingsFile = Path.of(System.getProperty("user.home"), ".tmapp", "ignored-job-listings.json")
     private val ignoredListingsLock = Any()
+    private val appliedListingsFile = Path.of(System.getProperty("user.home"), ".tmapp", "applied-job-listings.json")
+    private val appliedListingsLock = Any()
 
     fun loadIgnoredListings(): List<Job> = synchronized(ignoredListingsLock) {
         runCatching {
@@ -47,6 +50,29 @@ class JobSearchService {
         val ignored = loadIgnoredListings().filterNot { it.url == url }
         Files.createDirectories(ignoredListingsFile.parent)
         Files.writeString(ignoredListingsFile, Gson().toJson(ignored))
+    }
+
+    fun loadAppliedListings(): List<AppliedListing> = synchronized(appliedListingsLock) {
+        runCatching {
+            JsonParser.parseString(Files.readString(appliedListingsFile)).asJsonArray
+                .mapNotNull { entry -> runCatching { Gson().fromJson(entry, AppliedListing::class.java) }.getOrNull() }
+                .distinctBy { it.job.url }
+                .sortedByDescending { it.appliedAt }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveAppliedListing(listing: AppliedListing) = synchronized(appliedListingsLock) {
+        val saved = listing.copy(job = listing.job.copy(description = "", level = "", maxAnnualUsd = null))
+        val updated = (loadAppliedListings().filterNot { it.job.url == listing.job.url } + saved)
+            .sortedByDescending { it.appliedAt }
+        Files.createDirectories(appliedListingsFile.parent)
+        Files.writeString(appliedListingsFile, Gson().toJson(updated))
+    }
+
+    fun unmarkApplied(url: String) = synchronized(appliedListingsLock) {
+        val updated = loadAppliedListings().filterNot { it.job.url == url }
+        Files.createDirectories(appliedListingsFile.parent)
+        Files.writeString(appliedListingsFile, Gson().toJson(updated))
     }
 
     private data class Feed(val name: String, val url: String, val kind: String, val company: String = "")

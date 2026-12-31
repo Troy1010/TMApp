@@ -28,6 +28,10 @@ import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.Font
 import java.nio.file.Path
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.SwingConstants
@@ -51,10 +55,12 @@ class JobSearchTab : TaskTab {
     private var statusByUrl by mutableStateOf(emptyMap<String, JobStatusNotice>())
     private var ignoredUrls by mutableStateOf(emptySet<String>())
     private var ignoredJobs by mutableStateOf(emptyList<Job>())
+    private var appliedListings by mutableStateOf(emptyList<AppliedListing>())
+    private var appliedUrls by mutableStateOf(emptySet<String>())
     private var pendingIgnoreUrls by mutableStateOf(emptySet<String>())
     private var animatedEntryUrls by mutableStateOf(emptySet<String>())
     private var pendingUnignoreUrls by mutableStateOf(emptySet<String>())
-    private var ignoreError by mutableStateOf<String?>(null)
+    private var storageError by mutableStateOf<String?>(null)
 
     private suspend fun load() {
         if (loading) return
@@ -82,13 +88,15 @@ class JobSearchTab : TaskTab {
         LaunchedEffect(Unit) {
             ignoredJobs = withContext(Dispatchers.IO) { service.loadIgnoredListings() }
             ignoredUrls = ignoredJobs.mapTo(mutableSetOf()) { it.url }
+            appliedListings = withContext(Dispatchers.IO) { service.loadAppliedListings() }
+            appliedUrls = appliedListings.mapTo(mutableSetOf()) { it.job.url }
             if (results == null) load()
         }
         val rankedMatches = remember(results, filter, family, location) {
             JobMatcher.select(results?.jobs.orEmpty(), filter, family, location)
         }
         val matches = remember(rankedMatches, ignoredUrls) {
-            rankedMatches.filterNot { it.job.url in ignoredUrls }
+            rankedMatches.filterNot { it.job.url in ignoredUrls || it.job.url in appliedUrls }
         }
         val pages = maxOf(1, (matches.size + 2) / 3)
         val currentPage = page.coerceIn(0, pages - 1)
@@ -100,7 +108,8 @@ class JobSearchTab : TaskTab {
                     lowerTab = 1
                     ensureBrowserPanel()
                 }, text = { Text("ChatGPT") })
-                Tab(selected = lowerTab == 2, onClick = { lowerTab = 2 }, text = { Text("Ignored") })
+                Tab(selected = lowerTab == 2, onClick = { lowerTab = 2 }, text = { Text("Applied") })
+                Tab(selected = lowerTab == 3, onClick = { lowerTab = 3 }, text = { Text("Ignored") })
             }
             when (lowerTab) {
                 0 -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -124,7 +133,7 @@ class JobSearchTab : TaskTab {
                         if (unavailable > 0) " · $unavailable feeds unavailable" else "",
                         style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
-                    ignoreError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                    storageError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
 
                     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(matches.drop(currentPage * 3).take(3), key = { it.job.url }) { match ->
@@ -148,10 +157,10 @@ class JobSearchTab : TaskTab {
                                     ignoredUrls = nextIgnoredUrls
                                     ignoredJobs = (ignoredJobs.filterNot { it.url == url } + match.job)
                                     pendingIgnoreUrls = pendingIgnoreUrls - url
-                                    ignoreError = null
+                                    storageError = null
                                     scope.launch {
                                         runCatching { withContext(Dispatchers.IO) { service.ignoreListing(match.job) } }
-                                            .onFailure { ignoreError = "This listing was hidden, but TMApp couldn't save the ignore preference." }
+                                            .onFailure { storageError = "This listing was hidden, but TMApp couldn't save the ignore preference." }
                                     }
                                 } else if (visibility.currentState && visibility.isIdle && animateOnEntry) {
                                     animatedEntryUrls = animatedEntryUrls - url
@@ -176,6 +185,20 @@ class JobSearchTab : TaskTab {
                                         ))
                                     },
                                     onApply = { applyUrl -> openUrl(applyUrl) },
+                                    onMarkApplied = { appliedJob ->
+                                        val applied = AppliedListing(appliedJob, System.currentTimeMillis())
+                                        appliedListings = listOf(applied) + appliedListings.filterNot { it.job.url == appliedJob.url }
+                                        appliedUrls = appliedUrls + appliedJob.url
+                                        storageError = null
+                                        scope.launch {
+                                            runCatching { withContext(Dispatchers.IO) { service.saveAppliedListing(applied) } }
+                                                .onFailure {
+                                                    appliedListings = appliedListings.filterNot { it.job.url == appliedJob.url }
+                                                    appliedUrls = appliedUrls - appliedJob.url
+                                                    storageError = "TMApp couldn't save this applied listing."
+                                                }
+                                        }
+                                    },
                                     onIgnore = { ignoredJob ->
                                         pendingIgnoreUrls = pendingIgnoreUrls + ignoredJob.url
                                     }
@@ -205,9 +228,39 @@ class JobSearchTab : TaskTab {
                         )
                     }
                 }
+                2 -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Applied", style = MaterialTheme.typography.headlineMedium)
+                    storageError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                    if (appliedListings.isEmpty()) {
+                        Text("No applied listings yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(appliedListings, key = { it.job.url }) { listing ->
+                                AppliedListingCard(
+                                    listing = listing,
+                                    onOpenListing = { openUrl(listing.job.url) },
+                                    onUnmarkApplied = {
+                                        appliedListings = appliedListings.filterNot { it.job.url == listing.job.url }
+                                        appliedUrls = appliedUrls - listing.job.url
+                                        storageError = null
+                                        scope.launch {
+                                            runCatching { withContext(Dispatchers.IO) { service.unmarkApplied(listing.job.url) } }
+                                                .onFailure {
+                                                    appliedListings = (appliedListings + listing).distinctBy { it.job.url }
+                                                        .sortedByDescending { it.appliedAt }
+                                                    appliedUrls = appliedUrls + listing.job.url
+                                                    storageError = "TMApp couldn't save the unmark change."
+                                                }
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
                 else -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Ignored listings", style = MaterialTheme.typography.headlineMedium)
-                    ignoreError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                    storageError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                     if (ignoredJobs.isEmpty()) {
                         Text("No ignored listings.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } else {
@@ -223,13 +276,13 @@ class JobSearchTab : TaskTab {
                                         ignoredJobs = ignoredJobs.filterNot { it.url == job.url }
                                         ignoredUrls = ignoredUrls - job.url
                                         pendingUnignoreUrls = pendingUnignoreUrls - job.url
-                                        ignoreError = null
+                                        storageError = null
                                         scope.launch {
                                             runCatching { withContext(Dispatchers.IO) { service.unignoreListing(job.url) } }
                                                 .onFailure {
                                                     ignoredJobs = (ignoredJobs + job).distinctBy { it.url }
                                                     ignoredUrls = ignoredUrls + job.url
-                                                    ignoreError = "TMApp couldn't save the unignore change."
+                                                    storageError = "TMApp couldn't save the unignore change."
                                                 }
                                         }
                                     }
@@ -285,6 +338,7 @@ private fun JobCard(
     status: JobStatusNotice?,
     onCheckStatus: (Job) -> Unit,
     onApply: (String) -> Unit,
+    onMarkApplied: (Job) -> Unit,
     onIgnore: (Job) -> Unit
 ) {
     val job = match.job
@@ -300,6 +354,7 @@ private fun JobCard(
                 Spacer(Modifier.width(12.dp))
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     DisableSelection { Button(onClick = { onApply(job.url) }) { Text("Link") } }
+                    DisableSelection { OutlinedButton(onClick = { onMarkApplied(job) }) { Text("Applied") } }
                     DisableSelection {
                         TextButton(onClick = { onCheckStatus(job) }) { Text("Check status") }
                         TextButton(onClick = { onIgnore(job) }) { Text("Ignore") }
@@ -318,6 +373,41 @@ private fun JobCard(
             Text("Check · ${match.cautions}", style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             status?.let { Text(it.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+        }
+    }
+}
+
+@Composable
+private fun AppliedListingCard(
+    listing: AppliedListing,
+    onOpenListing: () -> Unit,
+    onUnmarkApplied: () -> Unit
+) {
+    val job = listing.job
+    val appliedDate = Instant.ofEpochMilli(listing.appliedAt).atZone(ZoneId.systemDefault())
+        .toLocalDate().format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(job.title, style = MaterialTheme.typography.titleLarge)
+                if (job.company.isNotBlank()) Text(job.company, style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Applied $appliedDate", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val details = listOf(job.arrangement, job.location, job.employment, job.salary)
+                    .filter { it.isNotBlank() && !it.equals("United States", true) }.joinToString(" · ")
+                if (details.isNotBlank()) Text(details, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                DisableSelection { Button(onClick = onOpenListing) { Text("Link") } }
+                TextButton(onClick = onUnmarkApplied) { Text("Unmark") }
+            }
         }
     }
 }
