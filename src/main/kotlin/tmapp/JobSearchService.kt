@@ -24,7 +24,7 @@ data class AppliedListing(
     val reachedOutSkipped: Boolean = false,
     val followUpSkipped: Boolean = false
 )
-data class IgnoredListing(val job: Job, val note: String = "")
+data class IgnoredListing(val job: Job, val note: String = "", val ignoredAt: Long = 0L)
 
 class JobSearchService {
     private val cacheDir = Path.of(System.getProperty("user.home"), ".tmapp", "job-cache-v2")
@@ -46,19 +46,21 @@ class JobSearchService {
                     val obj = entry.asJsonObject
                     if (obj.has("job")) {
                         IgnoredListing(Gson().fromJson(obj.get("job"), Job::class.java),
-                            obj.get("note")?.takeUnless { it.isJsonNull }?.asString.orEmpty())
+                            obj.get("note")?.takeUnless { it.isJsonNull }?.asString.orEmpty(),
+                            obj.get("ignoredAt")?.takeUnless { it.isJsonNull }?.asLong ?: 0L)
                     } else {
                         // Backward-compatible migration from the previous JSON format (plain Job objects).
-                        IgnoredListing(Gson().fromJson(entry, Job::class.java))
+                        IgnoredListing(Gson().fromJson(entry, Job::class.java), ignoredAt = 0L)
                     }
                 }.getOrNull()
-            }.distinctBy { it.job.url }
+            }.distinctBy { it.job.url }.sortedByDescending { it.ignoredAt }
         }.getOrDefault(emptyList())
     }
 
     fun ignoreListing(job: Job) = synchronized(ignoredListingsLock) {
         val savedJob = job.copy(description = "", level = "", maxAnnualUsd = null)
-        val ignored = (loadIgnoredListings().filterNot { it.job.url == job.url } + IgnoredListing(savedJob))
+        val ignored = (loadIgnoredListings().filterNot { it.job.url == job.url } +
+            IgnoredListing(savedJob, ignoredAt = System.currentTimeMillis())).sortedByDescending { it.ignoredAt }
         Files.createDirectories(ignoredListingsFile.parent)
         Files.writeString(ignoredListingsFile, Gson().toJson(ignored))
     }

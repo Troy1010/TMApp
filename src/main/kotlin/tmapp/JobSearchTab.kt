@@ -197,7 +197,9 @@ class JobSearchTab : TaskTab {
                                         .filterNot { it in currentPageUrls }
                                     animatedEntryUrls = animatedEntryUrls + promotedUrls
                                     ignoredUrls = nextIgnoredUrls
-                                    ignoredJobs = (ignoredJobs.filterNot { it.job.url == url } + IgnoredListing(match.job))
+                                    ignoredJobs = (ignoredJobs.filterNot { it.job.url == url } + IgnoredListing(
+                                        match.job, ignoredAt = System.currentTimeMillis()
+                                    )).sortedByDescending { it.ignoredAt }
                                     pendingIgnoreUrls = pendingIgnoreUrls - url
                                     storageError = null
                                     scope.launch {
@@ -432,6 +434,7 @@ class JobSearchTab : TaskTab {
                                             runCatching { withContext(Dispatchers.IO) { service.unignoreListing(job.url) } }
                                                 .onFailure {
                                                     ignoredJobs = (ignoredJobs + listing).distinctBy { it.job.url }
+                                                        .sortedByDescending { it.ignoredAt }
                                                     ignoredUrls = ignoredUrls + job.url
                                                     storageError = "TMApp couldn't save the unignore change."
                                                 }
@@ -818,6 +821,17 @@ private fun IgnoredListingCard(
 ) {
     val job = listing.job
     var note by remember(job.url) { mutableStateOf(listing.note) }
+    val ignoredWhen = if (listing.ignoredAt > 0L) {
+        val ignoredDate = Instant.ofEpochMilli(listing.ignoredAt).atZone(ZoneId.systemDefault()).toLocalDate()
+        val formattedDate = ignoredDate.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
+        val daysAgo = ChronoUnit.DAYS.between(ignoredDate, LocalDate.now())
+        val relative = when {
+            daysAgo < 0 -> "in ${-daysAgo} day${if (daysAgo == -1L) "" else "s"}"
+            daysAgo == 0L -> "today"
+            else -> "$daysAgo day${if (daysAgo == 1L) "" else "s"} ago"
+        }
+        "Ignored $formattedDate · $relative"
+    } else "Ignored date not recorded"
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -828,6 +842,8 @@ private fun IgnoredListingCard(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(job.title, style = MaterialTheme.typography.titleLarge)
                     if (job.company.isNotBlank()) Text(job.company, style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(ignoredWhen, style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val details = listOf(job.arrangement, job.location, job.employment, job.salary)
                         .filter { it.isNotBlank() && !it.equals("United States", true) }.joinToString(" · ")
