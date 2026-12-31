@@ -17,13 +17,55 @@ import java.util.concurrent.Executors
 
 data class SearchResults(val jobs: List<Job>, val unavailable: List<String>)
 
+enum class JobAvailability { OPEN, CLOSED, UNKNOWN }
+
 class JobSearchService {
     private val cacheDir = Path.of(System.getProperty("user.home"), ".tmapp", "job-cache-v2")
     private val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(12))
         .followRedirects(HttpClient.Redirect.NORMAL).build()
+    private val availabilityClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(12))
+        .followRedirects(HttpClient.Redirect.NORMAL).build()
     private val ttl = Duration.ofHours(6).toMillis()
 
     private data class Feed(val name: String, val url: String, val kind: String, val company: String = "")
+
+    fun checkAvailability(job: Job): JobAvailability {
+        val uri = runCatching { URI.create(job.url) }.getOrNull() ?: return JobAvailability.UNKNOWN
+        val host = uri.host?.lowercase().orEmpty()
+        if (uri.scheme != "https" || !(host == "himalayas.app" || host == "greenhouse.io" ||
+                host.endsWith(".greenhouse.io") || host.endsWith(".lever.co")))
+            return JobAvailability.UNKNOWN
+
+        return runCatching {
+            val request = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(20))
+                .header("User-Agent", "TMApp/1.0").GET().build()
+            val response = availabilityClient.send(request, HttpResponse.BodyHandlers.ofString())
+            when {
+                response.statusCode() == 404 || response.statusCode() == 410 -> JobAvailability.CLOSED
+                response.statusCode() !in 200..299 -> JobAvailability.UNKNOWN
+                isClosedPosting(response.body()) -> JobAvailability.CLOSED
+                else -> JobAvailability.OPEN
+            }
+        }.getOrDefault(JobAvailability.UNKNOWN)
+    }
+
+    private fun isClosedPosting(body: String): Boolean {
+        val text = body.replace(Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("<style[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("<[^>]*>"), " ")
+            .replace(Regex("\\s+"), " ").lowercase()
+        return listOf(
+            "this job is no longer available",
+            "this job is no longer accepting applications",
+            "this position is no longer available",
+            "this position is no longer accepting applications",
+            "this job has expired",
+            "position has been filled",
+            "job has been filled",
+            "we're sorry, this job is no longer available",
+            "we are sorry, this job is no longer available"
+        ).any(text::contains)
+    }
 
     fun load(): SearchResults {
         val searches = listOf("Android developer", "Kotlin engineer", "Java developer", "C# .NET developer",

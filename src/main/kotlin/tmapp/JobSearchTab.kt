@@ -24,6 +24,10 @@ class JobSearchTab : TaskTab {
     private var loading by mutableStateOf(false)
     private var error by mutableStateOf<String?>(null)
     private var browserError by mutableStateOf<String?>(null)
+    private var confirmedClosedUrls by mutableStateOf(setOf<String>())
+    private var checkingUrls by mutableStateOf(setOf<String>())
+    private var statusByUrl by mutableStateOf(emptyMap<String, String>())
+    private var closedMessage by mutableStateOf<String?>(null)
 
     private suspend fun load() {
         if (loading) return
@@ -48,8 +52,8 @@ class JobSearchTab : TaskTab {
         var page by rememberSaveable { mutableIntStateOf(0) }
         val scope = rememberCoroutineScope()
         LaunchedEffect(Unit) { if (results == null) load() }
-        val matches = remember(results, filter, family, location) {
-            JobMatcher.select(results?.jobs.orEmpty(), filter, family, location)
+        val matches = remember(results, filter, family, location, confirmedClosedUrls) {
+            JobMatcher.select(results?.jobs.orEmpty().filterNot { it.url in confirmedClosedUrls }, filter, family, location)
         }
         val pages = maxOf(1, (matches.size + 2) / 3)
         val currentPage = page.coerceIn(0, pages - 1)
@@ -74,13 +78,42 @@ class JobSearchTab : TaskTab {
             Text(if (loading) "Searching public job boards…" else "${matches.size} matches" +
                 if (unavailable > 0) " · $unavailable feeds unavailable" else "",
                 style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            closedMessage?.let { message ->
+                Text(message, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium)
+            }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(matches.drop(currentPage * 3).take(3), key = { it.job.url }) { match ->
-                    JobCard(match) { url ->
-                        try { Desktop.getDesktop().browse(URI.create(url)) }
-                        catch (_: Exception) { browserError = url }
-                    }
+                    JobCard(
+                        match = match,
+                        checking = match.job.url in checkingUrls,
+                        status = statusByUrl[match.job.url],
+                        onCheckStatus = { job ->
+                            scope.launch {
+                                checkingUrls = checkingUrls + job.url
+                                statusByUrl = statusByUrl - job.url
+                                closedMessage = null
+                                try {
+                                    when (withContext(Dispatchers.IO) { service.checkAvailability(job) }) {
+                                        JobAvailability.CLOSED -> {
+                                            confirmedClosedUrls = confirmedClosedUrls + job.url
+                                            closedMessage = "${job.title} at ${job.company} was confirmed closed and removed."
+                                        }
+                                        JobAvailability.OPEN -> statusByUrl = statusByUrl +
+                                            (job.url to "The posting still appears open. Verify details on the employer page.")
+                                        JobAvailability.UNKNOWN -> statusByUrl = statusByUrl +
+                                            (job.url to "Could not confirm the posting status. It remains in results.")
+                                    }
+                                } finally {
+                                    checkingUrls = checkingUrls - job.url
+                                }
+                            }
+                        },
+                        onApply = { url ->
+                            try { Desktop.getDesktop().browse(URI.create(url)) }
+                            catch (_: Exception) { browserError = url }
+                        }
+                    )
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
@@ -111,7 +144,13 @@ private fun Choice(value: String, options: List<String>, onSelect: (String) -> U
 }
 
 @Composable
-private fun JobCard(match: JobMatch, onApply: (String) -> Unit) {
+private fun JobCard(
+    match: JobMatch,
+    checking: Boolean,
+    status: String?,
+    onCheckStatus: (Job) -> Unit,
+    onApply: (String) -> Unit
+) {
     val job = match.job
     Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(
         containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -124,7 +163,12 @@ private fun JobCard(match: JobMatch, onApply: (String) -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Spacer(Modifier.width(12.dp))
-                Button(onClick = { onApply(job.url) }) { Text("Apply") }
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Button(onClick = { onApply(job.url) }) { Text("Apply") }
+                    TextButton(onClick = { onCheckStatus(job) }, enabled = !checking) {
+                        Text(if (checking) "Checking…" else "Check status")
+                    }
+                }
             }
             Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.secondaryContainer) {
                 Text("${match.rating} · ${match.family} · ${job.source}",
@@ -137,6 +181,8 @@ private fun JobCard(match: JobMatch, onApply: (String) -> Unit) {
             Text("Why it fits · ${match.strengths}", style = MaterialTheme.typography.bodyMedium)
             Text("Check · ${match.cautions}", style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+            status?.let { Text(it, style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary) }
         }
     }
 }
