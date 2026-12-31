@@ -22,6 +22,7 @@ data class AppliedListing(
     val reachedOut: Boolean = false,
     val followUpComplete: Boolean = false
 )
+data class IgnoredListing(val job: Job, val note: String = "")
 
 class JobSearchService {
     private val cacheDir = Path.of(System.getProperty("user.home"), ".tmapp", "job-cache-v2")
@@ -33,26 +34,43 @@ class JobSearchService {
     private val appliedListingsFile = Path.of(System.getProperty("user.home"), ".tmapp", "applied-job-listings.json")
     private val appliedListingsLock = Any()
 
-    fun loadIgnoredListings(): List<Job> = synchronized(ignoredListingsLock) {
+    fun loadIgnoredListings(): List<IgnoredListing> = synchronized(ignoredListingsLock) {
         runCatching {
             JsonParser.parseString(Files.readString(ignoredListingsFile)).asJsonArray.mapNotNull { entry ->
                 if (entry.isJsonPrimitive && entry.asJsonPrimitive.isString) {
                     val url = entry.asString
-                    Job("Previously ignored listing", "", "", url, "Saved", "", "", "", "")
-                } else runCatching { Gson().fromJson(entry, Job::class.java) }.getOrNull()
-            }.distinctBy { it.url }
+                    IgnoredListing(Job("Previously ignored listing", "", "", url, "Saved", "", "", "", ""))
+                } else runCatching {
+                    val obj = entry.asJsonObject
+                    if (obj.has("job")) {
+                        IgnoredListing(Gson().fromJson(obj.get("job"), Job::class.java),
+                            obj.get("note")?.takeUnless { it.isJsonNull }?.asString.orEmpty())
+                    } else {
+                        // Backward-compatible migration from the previous JSON format (plain Job objects).
+                        IgnoredListing(Gson().fromJson(entry, Job::class.java))
+                    }
+                }.getOrNull()
+            }.distinctBy { it.job.url }
         }.getOrDefault(emptyList())
     }
 
     fun ignoreListing(job: Job) = synchronized(ignoredListingsLock) {
         val savedJob = job.copy(description = "", level = "", maxAnnualUsd = null)
-        val ignored = (loadIgnoredListings().filterNot { it.url == job.url } + savedJob)
+        val ignored = (loadIgnoredListings().filterNot { it.job.url == job.url } + IgnoredListing(savedJob))
+        Files.createDirectories(ignoredListingsFile.parent)
+        Files.writeString(ignoredListingsFile, Gson().toJson(ignored))
+    }
+
+    fun saveIgnoredNote(url: String, note: String) = synchronized(ignoredListingsLock) {
+        val ignored = loadIgnoredListings().map { listing ->
+            if (listing.job.url == url) listing.copy(note = note) else listing
+        }
         Files.createDirectories(ignoredListingsFile.parent)
         Files.writeString(ignoredListingsFile, Gson().toJson(ignored))
     }
 
     fun unignoreListing(url: String) = synchronized(ignoredListingsLock) {
-        val ignored = loadIgnoredListings().filterNot { it.url == url }
+        val ignored = loadIgnoredListings().filterNot { it.job.url == url }
         Files.createDirectories(ignoredListingsFile.parent)
         Files.writeString(ignoredListingsFile, Gson().toJson(ignored))
     }

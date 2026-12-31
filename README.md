@@ -18,6 +18,21 @@ The first page favors a mix of engineering and adjacent roles when suitable matc
 
 Sources include Himalayas and selected public Greenhouse and Lever employer boards. Results are cached for six hours in `%USERPROFILE%\.tmapp\job-cache-v2`. Reload reuses fresh cached feeds. A status message reports unavailable feeds. **Link** opens the source listing in your browser. Use **Applied** on a card to track a submitted application; the **Applied** tab lists it with the date and lets you unmark it. Applied listings are stored in `%USERPROFILE%\.tmapp\applied-job-listings.json`. Use **Ignore** to hide a listing; the **Ignored** tab lists saved listings and lets you restore them with **Unignore**. Ignored entries are stored in `%USERPROFILE%\.tmapp\ignored-job-listings.json`. TMApp does not submit applications or send your résumé to job boards.
 
+### Gmail replies in Broad Status
+
+Broad Status can scan Gmail for incoming messages that mention a job's company or title for listings in **Applied**. Matches are possible replies and should be reviewed in Gmail; the search may miss messages that do not mention either term or show unrelated messages that do. Scanning is read-only: TMApp does not send, modify, or delete email. Each Gmail search returns up to 10 matching messages per applied listing.
+
+To connect Gmail:
+
+1. In Google Cloud, create a project and enable the Gmail API.
+2. Set up the Google Auth Platform for personal use, then create an OAuth client with application type **Desktop app**.
+3. Copy the client ID ending in `.apps.googleusercontent.com` into Broad Status and click **Connect Gmail**.
+4. Sign in to the intended account in the system browser and grant Gmail read-only access.
+
+Google's setup guides: [OAuth for desktop apps](https://developers.google.com/identity/protocols/oauth2/native-app), [Gmail API](https://developers.google.com/workspace/gmail/api/quickstart), and [Gmail read-only scope](https://developers.google.com/workspace/gmail/api/auth/scopes).
+
+TMApp saves the OAuth client ID and refresh token in the current Windows user's Java Preferences so it can scan again without asking you to sign in each time. **Disconnect** clears TMApp's saved refresh token. You can review or revoke the app's access from your Google Account security settings as well.
+
 ### Check a job's status with ChatGPT
 
 Job Search has a second tab row: **Base** contains listings and filters, and **ChatGPT** contains the embedded browser. **Check status** sends a prompt for that listing and switches to ChatGPT so you can read the response yourself. Return to Base when you are ready. The prompt includes the job title, company, and public posting URL. ChatGPT's sign-in session is stored locally in `%USERPROFILE%\.tmapp\chatgpt-browser`. Sign in inside the panel the first time if needed. TMApp does not use an API key or send your résumé for this check. The Chromium runtime downloads on first use and is cached in `%USERPROFILE%\.tmapp\jcef-runtime`.

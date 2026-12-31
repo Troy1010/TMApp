@@ -62,7 +62,7 @@ class JobSearchTab : TaskTab {
     private var chatGptRequestId by mutableLongStateOf(0L)
     private var statusByUrl by mutableStateOf(emptyMap<String, JobStatusNotice>())
     private var ignoredUrls by mutableStateOf(emptySet<String>())
-    private var ignoredJobs by mutableStateOf(emptyList<Job>())
+    private var ignoredJobs by mutableStateOf(emptyList<IgnoredListing>())
     private var appliedListings by mutableStateOf(emptyList<AppliedListing>())
     private var appliedUrls by mutableStateOf(emptySet<String>())
     private var pendingIgnoreUrls by mutableStateOf(emptySet<String>())
@@ -114,7 +114,7 @@ class JobSearchTab : TaskTab {
         }
         LaunchedEffect(Unit) {
             ignoredJobs = withContext(Dispatchers.IO) { service.loadIgnoredListings() }
-            ignoredUrls = ignoredJobs.mapTo(mutableSetOf()) { it.url }
+            ignoredUrls = ignoredJobs.mapTo(mutableSetOf()) { it.job.url }
             appliedListings = withContext(Dispatchers.IO) { service.loadAppliedListings() }
             appliedUrls = appliedListings.mapTo(mutableSetOf()) { it.job.url }
             if (results == null) load()
@@ -179,7 +179,7 @@ class JobSearchTab : TaskTab {
                                         .filterNot { it in currentPageUrls }
                                     animatedEntryUrls = animatedEntryUrls + promotedUrls
                                     ignoredUrls = nextIgnoredUrls
-                                    ignoredJobs = (ignoredJobs.filterNot { it.url == url } + match.job)
+                                    ignoredJobs = (ignoredJobs.filterNot { it.job.url == url } + IgnoredListing(match.job))
                                     pendingIgnoreUrls = pendingIgnoreUrls - url
                                     storageError = null
                                     scope.launch {
@@ -300,13 +300,14 @@ class JobSearchTab : TaskTab {
                     }
                 }
                 2 -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Ignored listings", style = MaterialTheme.typography.headlineMedium)
+                    Text("Ignored", style = MaterialTheme.typography.headlineMedium)
                     storageError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                     if (ignoredJobs.isEmpty()) {
                         Text("No ignored listings.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } else {
                         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(ignoredJobs, key = { it.url }) { job ->
+                            items(ignoredJobs, key = { it.job.url }) { listing ->
+                                val job = listing.job
                                 val unignoring = job.url in pendingUnignoreUrls
                                 val visibility = remember(job.url) { MutableTransitionState(true) }
                                 LaunchedEffect(unignoring) {
@@ -314,14 +315,14 @@ class JobSearchTab : TaskTab {
                                 }
                                 LaunchedEffect(visibility.currentState, visibility.isIdle, unignoring) {
                                     if (!visibility.currentState && visibility.isIdle && unignoring) {
-                                        ignoredJobs = ignoredJobs.filterNot { it.url == job.url }
+                                        ignoredJobs = ignoredJobs.filterNot { it.job.url == job.url }
                                         ignoredUrls = ignoredUrls - job.url
                                         pendingUnignoreUrls = pendingUnignoreUrls - job.url
                                         storageError = null
                                         scope.launch {
                                             runCatching { withContext(Dispatchers.IO) { service.unignoreListing(job.url) } }
                                                 .onFailure {
-                                                    ignoredJobs = (ignoredJobs + job).distinctBy { it.url }
+                                                    ignoredJobs = (ignoredJobs + listing).distinctBy { it.job.url }
                                                     ignoredUrls = ignoredUrls + job.url
                                                     storageError = "TMApp couldn't save the unignore change."
                                                 }
@@ -334,10 +335,19 @@ class JobSearchTab : TaskTab {
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     IgnoredListingCard(
-                                        job = job,
+                                        listing = listing,
                                         unignoring = unignoring,
                                         onUnignore = { pendingUnignoreUrls = pendingUnignoreUrls + job.url },
-                                        onOpenListing = { openUrl(job.url) }
+                                        onOpenListing = { openUrl(job.url) },
+                                        onSaveNote = { note ->
+                                            val updated = listing.copy(note = note)
+                                            ignoredJobs = ignoredJobs.map { if (it.job.url == job.url) updated else it }
+                                            storageError = null
+                                            scope.launch {
+                                                runCatching { withContext(Dispatchers.IO) { service.saveIgnoredNote(job.url, note) } }
+                                                    .onFailure { storageError = "TMApp couldn't save the note for this listing." }
+                                            }
+                                        }
                                     )
                                 }
                             }
@@ -452,7 +462,7 @@ private fun JobCard(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically) {
                 DisableSelection { OutlinedButton(onClick = { onMarkApplied(job) }) { Text("Applied") } }
-                DisableSelection { TextButton(onClick = { onCheckStatus(job) }) { Text("Check Status (ChatGPT)") } }
+                DisableSelection { TextButton(onClick = { onCheckStatus(job) }) { Text("Check status") } }
                 DisableSelection { TextButton(onClick = { onIgnore(job) }) { Text("Ignore") } }
             }
         }
@@ -547,7 +557,7 @@ private fun TaskDueLabel(appliedDate: LocalDate, earliestDay: Int, latestDay: In
     val earliestDate = appliedDate.plusDays(earliestDay.toLong())
     val latestDate = appliedDate.plusDays(latestDay.toLong())
     val (label, color) = when {
-        completed -> "Done" to Color(0xFFB0B0B0)
+        completed -> "Done" to Color(0xFF66BB6A)
         today.isBefore(earliestDate) -> {
             val days = ChronoUnit.DAYS.between(today, earliestDate)
             "In $days day${if (days == 1L) "" else "s"}" to Color(0xFFB0B0B0)
@@ -562,25 +572,46 @@ private fun TaskDueLabel(appliedDate: LocalDate, earliestDay: Int, latestDay: In
 }
 
 @Composable
-private fun IgnoredListingCard(job: Job, unignoring: Boolean, onUnignore: () -> Unit, onOpenListing: () -> Unit) {
+private fun IgnoredListingCard(
+    listing: IgnoredListing,
+    unignoring: Boolean,
+    onUnignore: () -> Unit,
+    onOpenListing: () -> Unit,
+    onSaveNote: (String) -> Unit
+) {
+    val job = listing.job
+    var note by remember(job.url) { mutableStateOf(listing.note) }
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.Top) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(job.title, style = MaterialTheme.typography.titleLarge)
-                if (job.company.isNotBlank()) Text(job.company, style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                val details = listOf(job.arrangement, job.location, job.employment, job.salary)
-                    .filter { it.isNotBlank() && !it.equals("United States", true) }.joinToString(" · ")
-                if (details.isNotBlank()) Text(details, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton(onClick = onOpenListing, contentPadding = PaddingValues(0.dp)) { Text("Open listing") }
+        Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(job.title, style = MaterialTheme.typography.titleLarge)
+                    if (job.company.isNotBlank()) Text(job.company, style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val details = listOf(job.arrangement, job.location, job.employment, job.salary)
+                        .filter { it.isNotBlank() && !it.equals("United States", true) }.joinToString(" · ")
+                    if (details.isNotBlank()) Text(details, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(onClick = onOpenListing, contentPadding = PaddingValues(0.dp)) { Text("Open listing") }
+                }
+                Spacer(Modifier.width(12.dp))
+                OutlinedButton(onClick = onUnignore, enabled = !unignoring) { Text("Unignore") }
             }
-            Spacer(Modifier.width(12.dp))
-            OutlinedButton(onClick = onUnignore, enabled = !unignoring) { Text("Unignore") }
+            OutlinedTextField(
+                value = note,
+                onValueChange = { note = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Why did you ignore this listing?") },
+                minLines = 2,
+                maxLines = 4
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = { onSaveNote(note.trim()) }) { Text("Save note") }
+            }
         }
     }
 }

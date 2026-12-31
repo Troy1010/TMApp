@@ -1,6 +1,8 @@
 package tmapp
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -16,6 +18,7 @@ import java.util.prefs.Preferences
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Register additional task tabs here as the workspace grows. */
@@ -35,12 +38,20 @@ private data class AppliedTaskReminder(
 private class BroadStatusTab : TaskTab {
     override val title = "Broad Status"
     private val service = JobSearchService()
+    private val gmail = GmailService()
 
     @Composable
     override fun Content() {
         var appliedListings by remember { mutableStateOf<List<AppliedListing>?>(null) }
         var loadError by remember { mutableStateOf(false) }
         var refreshKey by remember { mutableIntStateOf(0) }
+        var gmailClientId by remember { mutableStateOf(gmail.savedClientId) }
+        var gmailConnected by remember { mutableStateOf(gmail.isConnected) }
+        var gmailBusy by remember { mutableStateOf(false) }
+        var gmailMessage by remember { mutableStateOf<String?>(null) }
+        var emailScanComplete by remember { mutableStateOf(false) }
+        var emailResponses by remember { mutableStateOf(emptyList<JobEmailResponse>()) }
+        val scope = rememberCoroutineScope()
         LaunchedEffect(refreshKey) {
             loadError = false
             runCatching { withContext(Dispatchers.IO) { service.loadAppliedListings() } }
@@ -68,7 +79,7 @@ private class BroadStatusTab : TaskTab {
         val overdue = reminders.filter { today.isAfter(it.dueEnd) }
         val upcoming = reminders.filter { today.isBefore(it.dueStart) }
 
-        Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Text("Broad Status", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
                 TextButton(onClick = { refreshKey++ }) { Text("Refresh") }
@@ -101,6 +112,112 @@ private class BroadStatusTab : TaskTab {
                             }
                         }
                         else -> Text("Nothing to do in Applied right now.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Gmail responses", style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        "TMApp scans for incoming messages that mention an applied job's company or title. Access is read-only; TMApp won't send, change, or delete email.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (!gmailConnected) {
+                        OutlinedTextField(
+                            value = gmailClientId,
+                            onValueChange = { gmailClientId = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text("Google OAuth Desktop app client ID") },
+                            singleLine = true,
+                            enabled = !gmailBusy
+                        )
+                        Text(
+                            "Set up the Gmail API and a Desktop app OAuth client in Google Cloud, then paste its client ID here. Google sign-in opens in your browser.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            enabled = !gmailBusy && gmailClientId.isNotBlank(),
+                            onClick = {
+                                gmailBusy = true
+                                gmailMessage = "Waiting for Google sign-in…"
+                                scope.launch {
+                                    try {
+                                        withContext(Dispatchers.IO) { gmail.connect(gmailClientId.trim()) }
+                                        gmailConnected = true
+                                        gmailMessage = "Gmail connected with read-only access."
+                                    } catch (e: Exception) {
+                                        gmailMessage = e.message ?: "Gmail connection failed."
+                                    } finally {
+                                        gmailBusy = false
+                                    }
+                                }
+                            }
+                        ) { Text(if (gmailBusy) "Connecting…" else "Connect Gmail") }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Text("Connected · read-only", modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
+                            FilledTonalButton(
+                                enabled = !gmailBusy && appliedListings != null,
+                                onClick = {
+                                    gmailBusy = true
+                                    gmailMessage = "Scanning Gmail for possible job replies…"
+                                    scope.launch {
+                                        try {
+                                            emailResponses = withContext(Dispatchers.IO) {
+                                                gmail.findReplies(appliedListings.orEmpty())
+                                            }
+                                            emailScanComplete = true
+                                            gmailMessage = "Gmail scan complete. Check the matches below."
+                                        } catch (e: Exception) {
+                                            gmailMessage = e.message ?: "Gmail scan failed."
+                                        } finally {
+                                            gmailBusy = false
+                                        }
+                                    }
+                                }
+                            ) { Text(if (gmailBusy) "Scanning…" else "Check for replies") }
+                            TextButton(onClick = {
+                                gmail.disconnect()
+                                gmailConnected = false
+                                emailScanComplete = false
+                                emailResponses = emptyList()
+                                gmailMessage = "Gmail disconnected."
+                            }, enabled = !gmailBusy) { Text("Disconnect") }
+                        }
+                    }
+                    gmailMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    if (emailScanComplete) {
+                        if (emailResponses.isEmpty()) {
+                            Text("No possible replies matching your applied jobs were found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            Text("Possible job-related replies · verify each match", style = MaterialTheme.typography.titleSmall)
+                            emailResponses.forEach { response ->
+                                HorizontalDivider()
+                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text("${response.job.title} · ${response.job.company}", style = MaterialTheme.typography.labelLarge)
+                                    Text("${response.subject} — ${response.sender}", style = MaterialTheme.typography.bodyMedium)
+                                    val received = java.time.Instant.ofEpochMilli(response.receivedAt)
+                                        .atZone(java.time.ZoneId.systemDefault())
+                                        .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy h:mm a"))
+                                    Text("$received · ${response.snippet}", style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    TextButton(onClick = {
+                                        runCatching {
+                                            java.awt.Desktop.getDesktop().browse(
+                                                java.net.URI.create("https://mail.google.com/mail/u/0/#all/${response.threadId}")
+                                            )
+                                        }
+                                    }) { Text("Open in Gmail") }
+                                }
+                            }
+                        }
                     }
                 }
             }
