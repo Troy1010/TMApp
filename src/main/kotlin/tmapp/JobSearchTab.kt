@@ -69,6 +69,7 @@ class JobSearchTab : TaskTab {
     private var error by mutableStateOf<String?>(null)
     private var browserPanel by mutableStateOf<ChatGptBrowserPanel?>(null)
     private var chatGptPrompt by mutableStateOf<String?>(null)
+    private var pendingLetter: String? = null
     private var chatGptRequestId by mutableLongStateOf(0L)
     private var statusByUrl by mutableStateOf(emptyMap<String, JobStatusNotice>())
     private var ignoredUrls by mutableStateOf(emptySet<String>())
@@ -164,8 +165,8 @@ class JobSearchTab : TaskTab {
                     }
                     if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                     val unavailable = results?.unavailable?.size ?: 0
-                    Text(if (loading) "Searching public job boards…" else "${matches.size} matches" +
-                        if (unavailable > 0) " · $unavailable feeds unavailable" else "",
+                    Text(if (loading) "Searching public job boardsâ€¦" else "${matches.size} matches" +
+                        if (unavailable > 0) " Â· $unavailable feeds unavailable" else "",
                         style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
                     storageError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
@@ -236,6 +237,38 @@ class JobSearchTab : TaskTab {
                                 JobCard(
                                     match = match,
                                     status = statusByUrl[url],
+                                    onGenerateCoverLetter = { job ->
+                                        if (pendingLetter != null) return@JobCard
+                                        pendingLetter = job.url
+                                        val previous = chatGptRequestId
+                                        fun notice(message: String) {
+                                            statusByUrl = statusByUrl + (job.url to JobStatusNotice(message))
+                                        }
+                                        notice("Reading your TMAutoFill résumé and context…")
+                                        scope.launch {
+                                            val prompt = try {
+                                                withContext(Dispatchers.IO) { service.coverLetterPrompt(job) }
+                                            } catch (e: CancellationException) {
+                                                throw e
+                                            } catch (e: Exception) {
+                                                notice(
+                                                    (e as? ProfileError)?.message ?: "Could not prepare the cover letter."
+                                                )
+                                                return@launch
+                                            } finally {
+                                                pendingLetter = null
+                                            }
+                                            if (previous != chatGptRequestId) {
+                                                notice("Request superseded.")
+                                                return@launch
+                                            }
+                                            chatGptRequestId++
+                                            chatGptPrompt = prompt
+                                            ensureBrowserPanel().ask(prompt, chatGptRequestId)
+                                            selectLowerTab(3)
+                                            notice("Cover letter requested. Review the draft in the ChatGPT tab.")
+                                        }
+                                    },
                                     onCheckStatus = { job ->
                                         chatGptRequestId++
                                         chatGptPrompt = service.chatGptPrompt(job)
@@ -459,7 +492,7 @@ Troy Swanson"""
 private fun Choice(value: String, options: List<String>, onSelect: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        OutlinedButton(onClick = { expanded = true }) { Text("$value ▾") }
+        OutlinedButton(onClick = { expanded = true }) { Text("$value â–¾") }
         DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
             options.forEach { option ->
                 DropdownMenuItem(text = { Text(option) }, onClick = { onSelect(option); expanded = false })
@@ -472,6 +505,7 @@ private fun Choice(value: String, options: List<String>, onSelect: (String) -> U
 private fun JobCard(
     match: JobMatch,
     status: JobStatusNotice?,
+    onGenerateCoverLetter: (Job) -> Unit,
     onCheckStatus: (Job) -> Unit,
     onApply: (String) -> Unit,
     onMarkApplied: (Job) -> Unit,
@@ -500,11 +534,11 @@ private fun JobCard(
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                         JobCardDetails(match, status, Modifier.weight(1f))
                         Spacer(Modifier.width(16.dp))
-                        JobCardActions(job, Modifier.widthIn(max = 360.dp), onCheckStatus, onMarkApplied, onIgnore)
+                        JobCardActions(job, Modifier.widthIn(max = 360.dp), onGenerateCoverLetter, onCheckStatus, onMarkApplied, onIgnore)
                     }
                 } else {
                     JobCardDetails(match, status, Modifier.fillMaxWidth())
-                    JobCardActions(job, Modifier.fillMaxWidth(), onCheckStatus, onMarkApplied, onIgnore)
+                    JobCardActions(job, Modifier.fillMaxWidth(), onGenerateCoverLetter, onCheckStatus, onMarkApplied, onIgnore)
                 }
             }
         }
@@ -520,16 +554,16 @@ private fun JobCardDetails(
     val job = match.job
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.secondaryContainer) {
-            Text("${match.rating} · ${match.family} · ${job.source}", Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            Text("${match.rating} Â· ${match.family} Â· ${job.source}", Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                 style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
         }
         Text(listOf(job.arrangement, job.location.takeUnless { it.equals("United States", true) }.orEmpty(),
             job.employment.ifBlank { "Type not listed" }, job.salary.ifBlank { "Pay not listed" })
-            .filter { it.isNotBlank() }.joinToString(" · "),
+            .filter { it.isNotBlank() }.joinToString(" Â· "),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("Why it fits · ${match.strengths}", style = MaterialTheme.typography.bodyMedium)
+        Text("Why it fits Â· ${match.strengths}", style = MaterialTheme.typography.bodyMedium)
         status?.let { Text(it.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
-        Text("Check · ${match.cautions}", style = MaterialTheme.typography.bodyMedium,
+        Text("Check Â· ${match.cautions}", style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
@@ -538,6 +572,7 @@ private fun JobCardDetails(
 private fun JobCardActions(
     job: Job,
     modifier: Modifier,
+    onGenerateCoverLetter: (Job) -> Unit,
     onCheckStatus: (Job) -> Unit,
     onMarkApplied: (Job) -> Unit,
     onIgnore: (Job) -> Unit
@@ -548,6 +583,11 @@ private fun JobCardActions(
         verticalArrangement = Arrangement.Center,
         maxItemsInEachRow = 3
     ) {
+            DisableSelection {
+                FilledTonalButton(onClick = { onGenerateCoverLetter(job) }) {
+                    Text("Generate Cover Letter")
+                }
+            }
             DisableSelection { OutlinedButton(onClick = { onMarkApplied(job) }) { Text("Applied") } }
             DisableSelection { TextButton(onClick = { onCheckStatus(job) }) { Text("Check status") } }
             DisableSelection { TextButton(onClick = { onIgnore(job) }) { Text("Ignore") } }
@@ -587,10 +627,10 @@ private fun AppliedListingCard(
                 Text(job.title, style = MaterialTheme.typography.titleLarge)
                 if (job.company.isNotBlank()) Text(job.company, style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Applied $appliedDate · $relativeAppliedDate", style = MaterialTheme.typography.bodySmall,
+                Text("Applied $appliedDate Â· $relativeAppliedDate", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val details = listOf(job.arrangement, job.location, job.employment, job.salary)
-                    .filter { it.isNotBlank() && !it.equals("United States", true) }.joinToString(" · ")
+                    .filter { it.isNotBlank() && !it.equals("United States", true) }.joinToString(" Â· ")
                 if (details.isNotBlank()) Text(details, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -757,7 +797,7 @@ private fun IgnoredListingCard(
                     if (job.company.isNotBlank()) Text(job.company, style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val details = listOf(job.arrangement, job.location, job.employment, job.salary)
-                        .filter { it.isNotBlank() && !it.equals("United States", true) }.joinToString(" · ")
+                        .filter { it.isNotBlank() && !it.equals("United States", true) }.joinToString(" Â· ")
                     if (details.isNotBlank()) Text(details, style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     TextButton(onClick = onOpenListing, contentPadding = PaddingValues(0.dp)) { Text("Open listing") }
@@ -791,7 +831,7 @@ private class ChatGptBrowserPanel : JPanel(BorderLayout()) {
     init {
         background = java.awt.Color(30, 30, 30)
         preferredSize = Dimension(900, 504)
-        val label = JLabel("Starting embedded browser…", SwingConstants.CENTER)
+        val label = JLabel("Starting embedded browserâ€¦", SwingConstants.CENTER)
         label.foreground = java.awt.Color.WHITE
         label.font = label.font.deriveFont(Font.PLAIN, 14f)
         add(label, BorderLayout.CENTER)
@@ -820,6 +860,7 @@ private class ChatGptBrowserPanel : JPanel(BorderLayout()) {
         val promptLiteral = Gson().toJson(prompt)
         val script = """
             (() => {
+              if (location.origin !== 'https://chatgpt.com') return;
               const prompt = $promptLiteral;
               const requestId = $requestId;
               if (window.__tmappPromptTimer) clearInterval(window.__tmappPromptTimer);
