@@ -109,10 +109,10 @@ class JobSearchTab : TaskTab {
         var filter by rememberSaveable { mutableStateOf("") }
         var lowerTab by rememberSaveable {
             val savedName = preferences.get("selectedSubTabName", null)
-            val legacyIndex = preferences.getInt("selectedSubTab", 0).coerceIn(0, 3)
             val restoredIndex = savedName?.let { name ->
-                listOf("Base", "Applied", "Ignored", "ChatGPT").indexOf(name).takeIf { it >= 0 }
-            } ?: legacyIndex
+                if (name == "ChatGPT") 0
+                else listOf("Base", "Applied", "Ignored", "ChatGPT").indexOf(name).takeIf { it >= 0 }
+            } ?: 0
             mutableIntStateOf(restoredIndex)
         }
         val scope = rememberCoroutineScope()
