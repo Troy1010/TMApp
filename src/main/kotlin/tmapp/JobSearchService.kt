@@ -285,9 +285,9 @@ class JobSearchService {
         val foreign = Regex("canada|united kingdom|europe|india|australia|germany|brazil|latam|latin america", RegexOption.IGNORE_CASE)
         if (remote) {
             if (foreign.containsMatchIn(location) && !us.containsMatchIn(location)) return null
-            return if (us.containsMatchIn(location)) "Remote" else "Remote Â· verify eligibility"
+            return if (us.containsMatchIn(location)) "Remote" else "Remote · verify eligibility"
         }
-        return if (local.containsMatchIn(location)) "Local Â· verify arrangement" else null
+        return if (local.containsMatchIn(location)) "Local · verify arrangement" else null
     }
 
     private fun plain(html: String): String = html
@@ -302,14 +302,14 @@ class JobSearchService {
             period.contains("year", true) || period.equals("annual", true) -> "/yr"
             else -> if (period.isBlank()) "" else " ($period)"
         }
-        val amounts = listOfNotNull(min, max).distinct().joinToString("â€“") { "%,d".format(it) }
+        val amounts = listOfNotNull(min, max).distinct().joinToString("–") { "%,d".format(it) }
         return "${currency.ifBlank { "USD" }} $amounts$unit"
     }
 
     private fun salaryFromText(text: String): Pair<String, Int>? {
-        val match = Regex("\\$([0-9]{2,3},[0-9]{3})\\s*(?:-|â€“|â€”|to)\\s*\\$([0-9]{2,3},[0-9]{3})", RegexOption.IGNORE_CASE)
+        val match = Regex("\\$([0-9]{2,3},[0-9]{3})\\s*(?:-|–|—|to)\\s*\\$([0-9]{2,3},[0-9]{3})", RegexOption.IGNORE_CASE)
             .find(text) ?: return null
         val max = match.groupValues[2].replace(",", "").toIntOrNull() ?: return null
-        return "${match.value} Â· verify pay period" to max
+        return "${match.value} · verify pay period" to max
     }
 }
