@@ -2,7 +2,9 @@ package tmapp
 
 import com.google.gson.Gson
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.tween
@@ -50,6 +52,8 @@ class JobSearchTab : TaskTab {
     private var ignoredUrls by mutableStateOf(emptySet<String>())
     private var ignoredJobs by mutableStateOf(emptyList<Job>())
     private var pendingIgnoreUrls by mutableStateOf(emptySet<String>())
+    private var animatedEntryUrls by mutableStateOf(emptySet<String>())
+    private var pendingUnignoreUrls by mutableStateOf(emptySet<String>())
     private var ignoreError by mutableStateOf<String?>(null)
 
     private suspend fun load() {
@@ -80,8 +84,11 @@ class JobSearchTab : TaskTab {
             ignoredUrls = ignoredJobs.mapTo(mutableSetOf()) { it.url }
             if (results == null) load()
         }
-        val matches = remember(results, filter, family, location, ignoredUrls) {
-            JobMatcher.select(results?.jobs.orEmpty().filterNot { it.url in ignoredUrls }, filter, family, location)
+        val rankedMatches = remember(results, filter, family, location) {
+            JobMatcher.select(results?.jobs.orEmpty(), filter, family, location)
+        }
+        val matches = remember(rankedMatches, ignoredUrls) {
+            rankedMatches.filterNot { it.job.url in ignoredUrls }
         }
         val pages = maxOf(1, (matches.size + 2) / 3)
         val currentPage = page.coerceIn(0, pages - 1)
@@ -122,14 +129,23 @@ class JobSearchTab : TaskTab {
                     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(matches.drop(currentPage * 3).take(3), key = { it.job.url }) { match ->
                             val url = match.job.url
-                            val visibility = remember(url) { MutableTransitionState(true) }
+                            val animateOnEntry = url in animatedEntryUrls
+                            val visibility = remember(url) { MutableTransitionState(!animateOnEntry) }
                             val pendingIgnore = url in pendingIgnoreUrls
-                            LaunchedEffect(pendingIgnore) {
-                                visibility.targetState = !pendingIgnore
+                            LaunchedEffect(pendingIgnore, url in ignoredUrls) {
+                                visibility.targetState = !pendingIgnore && url !in ignoredUrls
                             }
-                            LaunchedEffect(visibility.currentState, visibility.isIdle, pendingIgnore) {
+                            LaunchedEffect(visibility.currentState, visibility.isIdle, pendingIgnore, animateOnEntry) {
                                 if (!visibility.currentState && visibility.isIdle && pendingIgnore) {
-                                    ignoredUrls = ignoredUrls + url
+                                    val currentPageUrls = matches.drop(currentPage * 3).take(3).map { it.job.url }.toSet()
+                                    val nextIgnoredUrls = ignoredUrls + url
+                                    val promotedUrls = rankedMatches
+                                        .filterNot { it.job.url in nextIgnoredUrls }
+                                        .drop(currentPage * 3).take(3)
+                                        .map { it.job.url }
+                                        .filterNot { it in currentPageUrls }
+                                    animatedEntryUrls = animatedEntryUrls + promotedUrls
+                                    ignoredUrls = nextIgnoredUrls
                                     ignoredJobs = (ignoredJobs.filterNot { it.url == url } + match.job)
                                     pendingIgnoreUrls = pendingIgnoreUrls - url
                                     ignoreError = null
@@ -137,10 +153,13 @@ class JobSearchTab : TaskTab {
                                         runCatching { withContext(Dispatchers.IO) { service.ignoreListing(match.job) } }
                                             .onFailure { ignoreError = "This listing was hidden, but TMApp couldn't save the ignore preference." }
                                     }
+                                } else if (visibility.currentState && visibility.isIdle && animateOnEntry) {
+                                    animatedEntryUrls = animatedEntryUrls - url
                                 }
                             }
                             AnimatedVisibility(
                                 visibleState = visibility,
+                                enter = expandVertically(animationSpec = tween(320)) + fadeIn(animationSpec = tween(220)),
                                 exit = shrinkVertically(animationSpec = tween(320)) + fadeOut(animationSpec = tween(220)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -194,11 +213,16 @@ class JobSearchTab : TaskTab {
                     } else {
                         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             items(ignoredJobs, key = { it.url }) { job ->
-                                IgnoredListingCard(
-                                    job = job,
-                                    onUnignore = {
+                                val unignoring = job.url in pendingUnignoreUrls
+                                val visibility = remember(job.url) { MutableTransitionState(true) }
+                                LaunchedEffect(unignoring) {
+                                    visibility.targetState = !unignoring
+                                }
+                                LaunchedEffect(visibility.currentState, visibility.isIdle, unignoring) {
+                                    if (!visibility.currentState && visibility.isIdle && unignoring) {
                                         ignoredJobs = ignoredJobs.filterNot { it.url == job.url }
                                         ignoredUrls = ignoredUrls - job.url
+                                        pendingUnignoreUrls = pendingUnignoreUrls - job.url
                                         ignoreError = null
                                         scope.launch {
                                             runCatching { withContext(Dispatchers.IO) { service.unignoreListing(job.url) } }
@@ -208,9 +232,20 @@ class JobSearchTab : TaskTab {
                                                     ignoreError = "TMApp couldn't save the unignore change."
                                                 }
                                         }
-                                    },
-                                    onOpenListing = { openUrl(job.url) }
-                                )
+                                    }
+                                }
+                                AnimatedVisibility(
+                                    visibleState = visibility,
+                                    exit = shrinkVertically(animationSpec = tween(320)) + fadeOut(animationSpec = tween(220)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    IgnoredListingCard(
+                                        job = job,
+                                        unignoring = unignoring,
+                                        onUnignore = { pendingUnignoreUrls = pendingUnignoreUrls + job.url },
+                                        onOpenListing = { openUrl(job.url) }
+                                    )
+                                }
                             }
                         }
                     }
@@ -287,7 +322,7 @@ private fun JobCard(
 }
 
 @Composable
-private fun IgnoredListingCard(job: Job, onUnignore: () -> Unit, onOpenListing: () -> Unit) {
+private fun IgnoredListingCard(job: Job, unignoring: Boolean, onUnignore: () -> Unit, onOpenListing: () -> Unit) {
     Card(
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -305,7 +340,7 @@ private fun IgnoredListingCard(job: Job, onUnignore: () -> Unit, onOpenListing: 
                 TextButton(onClick = onOpenListing, contentPadding = PaddingValues(0.dp)) { Text("Open listing") }
             }
             Spacer(Modifier.width(12.dp))
-            OutlinedButton(onClick = onUnignore) { Text("Unignore") }
+            OutlinedButton(onClick = onUnignore, enabled = !unignoring) { Text("Unignore") }
         }
     }
 }
