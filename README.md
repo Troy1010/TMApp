@@ -4,7 +4,9 @@ A personal Kotlin/JVM desktop workspace with task tabs.
 
 ## Start on Windows
 
-Double-click **Start TMApp.vbs**. The launcher builds the current application in the background and opens its window. A JDK 17 installation is required. The launcher uses JAVA_HOME or the default Android Studio JDK location.
+Double-click **Start TMApp.vbs** to open the existing build immediately. The first launch builds the app if the distribution is missing.
+
+After editing source code, close TMApp and double-click **Rebuild TMApp.vbs**. It runs Gradle and reports success or failure. The next launch uses the updated build. JDK 17 is required for rebuilding. The scripts use JAVA_HOME or the default Android Studio JDK location. Build output is saved to %TEMP%\TMApp-build.log.
 
 ## Job Search
 
@@ -28,3 +30,4 @@ Use the Automation tab to choose an AutoHotkey executable and a trusted .ahk scr
 ```
 
 New tabs implement `TaskTab` and are registered in `Main.kt`.
+

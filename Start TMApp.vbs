@@ -1,25 +1,31 @@
 Option Explicit
-Dim shell, fs, root, javaHome, javaw, command, result
+Dim shell, fs, root, javaHome, javaw, command, result, q, jar, log
 Set shell = CreateObject("WScript.Shell")
 Set fs = CreateObject("Scripting.FileSystemObject")
+q = Chr(34)
 root = fs.GetParentFolderName(WScript.ScriptFullName)
 shell.CurrentDirectory = root
 javaHome = shell.ExpandEnvironmentStrings("%JAVA_HOME%")
-If Not fs.FileExists(javaHome & "\bin\javaw.exe") Then
+If Not fs.FileExists(javaHome & "\bin\javac.exe") Then
     javaHome = "C:\Program Files\Android\Android Studio\jbr"
 End If
 If fs.FileExists(javaHome & "\bin\javaw.exe") Then
-    javaw = Chr(34) & javaHome & "\bin\javaw.exe" & Chr(34)
+    javaw = q & javaHome & "\bin\javaw.exe" & q
     shell.Environment("PROCESS")("JAVA_HOME") = javaHome
 Else
     javaw = "javaw.exe"
 End If
-result = shell.Run("cmd.exe /c gradlew.bat installDist", 0, True)
-If result <> 0 Then
-    MsgBox "TMApp could not be built. Install JDK 17 and run gradlew.bat installDist for details.", 16, "TMApp"
-    WScript.Quit 1
+jar = root & "\build\install\TMApp\lib\TMApp.jar"
+' Build only on a fresh checkout or after the build directory was removed.
+If Not fs.FileExists(jar) Then
+    log = shell.ExpandEnvironmentStrings("%TEMP%") & "\TMApp-build.log"
+    result = shell.Run("cmd.exe /d /c gradlew.bat installDist > " & q & log & q & " 2>&1", 0, True)
+    If result <> 0 Or Not fs.FileExists(jar) Then
+        MsgBox "TMApp could not be built. Install JDK 17 and check the build log:" & vbCrLf & log, 16, "TMApp"
+        WScript.Quit 1
+    End If
 End If
-command = javaw & " -cp " & Chr(34) & root & "\build\install\TMApp\lib\*" & Chr(34) & " tmapp.MainKt"
+command = javaw & " -cp " & q & root & "\build\install\TMApp\lib\*" & q & " tmapp.MainKt"
 On Error Resume Next
 shell.Run command, 0, False
 If Err.Number <> 0 Then
