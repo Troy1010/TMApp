@@ -310,8 +310,9 @@ private fun JobCard(
                 Text("${match.rating} · ${match.family} · ${job.source}", Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
             }
-            Text(listOf(job.arrangement, job.location, job.employment.ifBlank { "Type not listed" },
-                job.salary.ifBlank { "Pay not listed" }).joinToString(" · "),
+            Text(listOf(job.arrangement, job.location.takeUnless { it.equals("United States", true) }.orEmpty(),
+                job.employment.ifBlank { "Type not listed" }, job.salary.ifBlank { "Pay not listed" })
+                .filter { it.isNotBlank() }.joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("Why it fits · ${match.strengths}", style = MaterialTheme.typography.bodyMedium)
             Text("Check · ${match.cautions}", style = MaterialTheme.typography.bodyMedium,
@@ -334,7 +335,7 @@ private fun IgnoredListingCard(job: Job, unignoring: Boolean, onUnignore: () -> 
                 if (job.company.isNotBlank()) Text(job.company, style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val details = listOf(job.arrangement, job.location, job.employment, job.salary)
-                    .filter { it.isNotBlank() }.joinToString(" · ")
+                    .filter { it.isNotBlank() && !it.equals("United States", true) }.joinToString(" · ")
                 if (details.isNotBlank()) Text(details, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 TextButton(onClick = onOpenListing, contentPadding = PaddingValues(0.dp)) { Text("Open listing") }
