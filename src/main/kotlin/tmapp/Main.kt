@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import java.util.prefs.Preferences
 
 /** Register additional task tabs here as the workspace grows. */
 interface TaskTab {
@@ -30,7 +31,10 @@ private class BroadStatusTab : TaskTab {
 @Composable
 private fun Workspace() {
     val tasks = remember { listOf(BroadStatusTab(), JobSearchTab()) }
-    var selected by rememberSaveable { mutableIntStateOf(0) }
+    val preferences = remember { Preferences.userNodeForPackage(TaskTab::class.java) }
+    val savedTitle = preferences.get("selectedTaskTab", tasks.first().title)
+    val restoredIndex = tasks.indexOfFirst { it.title == savedTitle }.takeIf { it >= 0 } ?: 0
+    var selected by rememberSaveable { mutableIntStateOf(restoredIndex) }
     val stateHolder = rememberSaveableStateHolder()
     SelectionContainer {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -41,7 +45,10 @@ private fun Workspace() {
                     containerColor = MaterialTheme.colorScheme.surface
                 ) {
                     tasks.forEachIndexed { index, task ->
-                        Tab(selected = selected == index, onClick = { selected = index },
+                        Tab(selected = selected == index, onClick = {
+                            selected = index
+                            preferences.put("selectedTaskTab", task.title)
+                        },
                             text = { Text(task.title) })
                     }
                 }

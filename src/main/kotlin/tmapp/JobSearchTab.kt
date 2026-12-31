@@ -32,6 +32,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import java.util.prefs.Preferences
 import javax.swing.JLabel
 import javax.swing.JPanel
 import javax.swing.SwingConstants
@@ -45,6 +46,7 @@ private data class JobStatusNotice(val message: String)
 
 class JobSearchTab : TaskTab {
     override val title = "Job Search"
+    private val preferences = Preferences.userNodeForPackage(JobSearchTab::class.java)
     private val service = JobSearchService()
     private var results by mutableStateOf<SearchResults?>(null)
     private var loading by mutableStateOf(false)
@@ -83,8 +85,17 @@ class JobSearchTab : TaskTab {
         var location by rememberSaveable { mutableStateOf("All locations") }
         var filter by rememberSaveable { mutableStateOf("") }
         var page by rememberSaveable { mutableIntStateOf(0) }
-        var lowerTab by rememberSaveable { mutableIntStateOf(0) }
+        var lowerTab by rememberSaveable {
+            mutableIntStateOf(preferences.getInt("selectedSubTab", 0).coerceIn(0, 3))
+        }
         val scope = rememberCoroutineScope()
+        fun selectLowerTab(index: Int) {
+            lowerTab = index
+            preferences.putInt("selectedSubTab", index)
+        }
+        LaunchedEffect(lowerTab) {
+            if (lowerTab == 1) ensureBrowserPanel()
+        }
         LaunchedEffect(Unit) {
             ignoredJobs = withContext(Dispatchers.IO) { service.loadIgnoredListings() }
             ignoredUrls = ignoredJobs.mapTo(mutableSetOf()) { it.url }
@@ -103,13 +114,12 @@ class JobSearchTab : TaskTab {
 
         Column(Modifier.fillMaxSize()) {
             ScrollableTabRow(selectedTabIndex = lowerTab, edgePadding = 0.dp) {
-                Tab(selected = lowerTab == 0, onClick = { lowerTab = 0 }, text = { Text("Base") })
+                Tab(selected = lowerTab == 0, onClick = { selectLowerTab(0) }, text = { Text("Base") })
                 Tab(selected = lowerTab == 1, onClick = {
-                    lowerTab = 1
-                    ensureBrowserPanel()
+                    selectLowerTab(1)
                 }, text = { Text("ChatGPT") })
-                Tab(selected = lowerTab == 2, onClick = { lowerTab = 2 }, text = { Text("Applied") })
-                Tab(selected = lowerTab == 3, onClick = { lowerTab = 3 }, text = { Text("Ignored") })
+                Tab(selected = lowerTab == 2, onClick = { selectLowerTab(2) }, text = { Text("Applied") })
+                Tab(selected = lowerTab == 3, onClick = { selectLowerTab(3) }, text = { Text("Ignored") })
             }
             when (lowerTab) {
                 0 -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -179,7 +189,7 @@ class JobSearchTab : TaskTab {
                                         chatGptRequestId++
                                         chatGptPrompt = service.chatGptPrompt(job)
                                         ensureBrowserPanel().ask(chatGptPrompt, chatGptRequestId)
-                                        lowerTab = 1
+                                        selectLowerTab(1)
                                         statusByUrl = statusByUrl + (job.url to JobStatusNotice(
                                             "Prompt sent. Read ChatGPT's reply in the ChatGPT tab, then return to Base."
                                         ))
