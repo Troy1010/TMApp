@@ -1,6 +1,11 @@
 package tmapp
 
 import com.google.gson.Gson
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -43,6 +48,7 @@ class JobSearchTab : TaskTab {
     private var chatGptRequestId by mutableLongStateOf(0L)
     private var statusByUrl by mutableStateOf(emptyMap<String, JobStatusNotice>())
     private var ignoredUrls by mutableStateOf(emptySet<String>())
+    private var pendingIgnoreUrls by mutableStateOf(emptySet<String>())
     private var ignoreError by mutableStateOf<String?>(null)
 
     private suspend fun load() {
@@ -112,28 +118,46 @@ class JobSearchTab : TaskTab {
 
                     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(matches.drop(currentPage * 3).take(3), key = { it.job.url }) { match ->
-                            JobCard(
-                                match = match,
-                                status = statusByUrl[match.job.url],
-                                onCheckStatus = { job ->
-                                    chatGptRequestId++
-                                    chatGptPrompt = service.chatGptPrompt(job)
-                                    ensureBrowserPanel().ask(chatGptPrompt, chatGptRequestId)
-                                    lowerTab = 1
-                                    statusByUrl = statusByUrl + (job.url to JobStatusNotice(
-                                        "Prompt sent. Read ChatGPT's reply in the ChatGPT tab, then return to Base."
-                                    ))
-                                },
-                                onApply = { url -> openUrl(url) },
-                                onIgnore = { url ->
+                            val url = match.job.url
+                            val visibility = remember(url) { MutableTransitionState(true) }
+                            val pendingIgnore = url in pendingIgnoreUrls
+                            LaunchedEffect(pendingIgnore) {
+                                visibility.targetState = !pendingIgnore
+                            }
+                            LaunchedEffect(visibility.currentState, visibility.isIdle, pendingIgnore) {
+                                if (!visibility.currentState && visibility.isIdle && pendingIgnore) {
                                     ignoredUrls = ignoredUrls + url
+                                    pendingIgnoreUrls = pendingIgnoreUrls - url
                                     ignoreError = null
                                     scope.launch {
                                         runCatching { withContext(Dispatchers.IO) { service.ignoreListing(url) } }
                                             .onFailure { ignoreError = "This listing was hidden, but TMApp couldn't save the ignore preference." }
                                     }
                                 }
-                            )
+                            }
+                            AnimatedVisibility(
+                                visibleState = visibility,
+                                exit = shrinkVertically(animationSpec = tween(320)) + fadeOut(animationSpec = tween(220)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                JobCard(
+                                    match = match,
+                                    status = statusByUrl[url],
+                                    onCheckStatus = { job ->
+                                        chatGptRequestId++
+                                        chatGptPrompt = service.chatGptPrompt(job)
+                                        ensureBrowserPanel().ask(chatGptPrompt, chatGptRequestId)
+                                        lowerTab = 1
+                                        statusByUrl = statusByUrl + (job.url to JobStatusNotice(
+                                            "Prompt sent. Read ChatGPT's reply in the ChatGPT tab, then return to Base."
+                                        ))
+                                    },
+                                    onApply = { applyUrl -> openUrl(applyUrl) },
+                                    onIgnore = { ignoredUrl ->
+                                        pendingIgnoreUrls = pendingIgnoreUrls + ignoredUrl
+                                    }
+                                )
+                            }
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
