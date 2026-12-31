@@ -104,7 +104,6 @@ class JobSearchTab : TaskTab {
         var family by rememberSaveable { mutableStateOf("All roles") }
         var location by rememberSaveable { mutableStateOf("All locations") }
         var filter by rememberSaveable { mutableStateOf("") }
-        var page by rememberSaveable { mutableIntStateOf(0) }
         var lowerTab by rememberSaveable {
             val savedName = preferences.get("selectedSubTabName", null)
             val legacyIndex = preferences.getInt("selectedSubTab", 0).coerceIn(0, 3)
@@ -139,8 +138,6 @@ class JobSearchTab : TaskTab {
         val matches = remember(rankedMatches, ignoredUrls, appliedUrls) {
             rankedMatches.filterNot { it.job.url in ignoredUrls || it.job.url in appliedUrls }
         }
-        val pages = maxOf(1, (matches.size + 2) / 3)
-        val currentPage = page.coerceIn(0, pages - 1)
 
         Column(Modifier.fillMaxSize()) {
             ScrollableTabRow(selectedTabIndex = lowerTab, edgePadding = 0.dp) {
@@ -156,12 +153,12 @@ class JobSearchTab : TaskTab {
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Choice(family, listOf("All roles", "Android", "Software engineering", "Support", "QA automation", "Implementation / solutions")) {
-                            family = it; page = 0
+                            family = it
                         }
-                        Choice(location, listOf("All locations", "Remote", "Local")) { location = it; page = 0 }
+                        Choice(location, listOf("All locations", "Remote", "Local")) { location = it }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        OutlinedTextField(filter, { filter = it; page = 0 }, Modifier.weight(1f),
+                        OutlinedTextField(filter, { filter = it }, Modifier.weight(1f),
                             label = { Text("Filter title, company or location") }, singleLine = true)
                         FilledTonalButton(onClick = { scope.launch { load() } }, enabled = !loading) { Text("Reload") }
                     }
@@ -174,7 +171,7 @@ class JobSearchTab : TaskTab {
                     storageError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
 
                     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(matches.drop(currentPage * 3).take(3), key = { it.job.url }) { match ->
+                        items(matches, key = { it.job.url }) { match ->
                             val url = match.job.url
                             val animateOnEntry = url in animatedEntryUrls
                             val visibility = remember(url) { MutableTransitionState(!animateOnEntry) }
@@ -188,13 +185,9 @@ class JobSearchTab : TaskTab {
                                 visibility.currentState, visibility.isIdle, pendingIgnore, pendingApplied, animateOnEntry
                             ) {
                                 if (!visibility.currentState && visibility.isIdle && pendingIgnore) {
-                                    val currentPageUrls = matches.drop(currentPage * 3).take(3).map { it.job.url }.toSet()
                                     val nextIgnoredUrls = ignoredUrls + url
-                                    val promotedUrls = rankedMatches
-                                        .filterNot { it.job.url in nextIgnoredUrls || it.job.url in appliedUrls }
-                                        .drop(currentPage * 3).take(3)
-                                        .map { it.job.url }
-                                        .filterNot { it in currentPageUrls }
+                                    val promotedUrls = matches.dropWhile { it.job.url != url }
+                                        .drop(1).firstOrNull()?.job?.url?.let { setOf(it) }.orEmpty()
                                     animatedEntryUrls = animatedEntryUrls + promotedUrls
                                     ignoredUrls = nextIgnoredUrls
                                     ignoredJobs = (ignoredJobs.filterNot { it.job.url == url } + IgnoredListing(
@@ -207,13 +200,9 @@ class JobSearchTab : TaskTab {
                                             .onFailure { storageError = "This listing was hidden, but TMApp couldn't save the ignore preference." }
                                     }
                                 } else if (!visibility.currentState && visibility.isIdle && pendingApplied != null) {
-                                    val currentPageUrls = matches.drop(currentPage * 3).take(3).map { it.job.url }.toSet()
                                     val nextAppliedUrls = appliedUrls + url
-                                    val promotedUrls = rankedMatches
-                                        .filterNot { it.job.url in ignoredUrls || it.job.url in nextAppliedUrls }
-                                        .drop(currentPage * 3).take(3)
-                                        .map { it.job.url }
-                                        .filterNot { it in currentPageUrls }
+                                    val promotedUrls = matches.dropWhile { it.job.url != url }
+                                        .drop(1).firstOrNull()?.job?.url?.let { setOf(it) }.orEmpty()
                                     animatedEntryUrls = animatedEntryUrls + promotedUrls
                                     appliedListings = listOf(pendingApplied) + appliedListings.filterNot { it.job.url == url }
                                     appliedUrls = nextAppliedUrls
@@ -310,6 +299,15 @@ class JobSearchTab : TaskTab {
                                             "Prompt sent. Read ChatGPT's reply in the ChatGPT tab, then return to Base."
                                         ))
                                     },
+                                    onValidate = { job ->
+                                        chatGptRequestId++
+                                        chatGptPrompt = service.validationPrompt(job)
+                                        ensureBrowserPanel().ask(chatGptPrompt, chatGptRequestId)
+                                        selectLowerTab(3)
+                                        statusByUrl = statusByUrl + (job.url to JobStatusNotice(
+                                            "Validation prompt sent to ChatGPT. Read the research in the ChatGPT tab."
+                                        ))
+                                    },
                                     onApply = { applyUrl -> openUrl(applyUrl) },
                                     onMarkApplied = { appliedJob ->
                                         if (appliedJob.url !in appliedUrls && appliedJob.url !in pendingAppliedListings) {
@@ -323,12 +321,6 @@ class JobSearchTab : TaskTab {
                                 )
                             }
                         }
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Page ${currentPage + 1} of $pages", style = MaterialTheme.typography.labelLarge)
-                        Spacer(Modifier.width(12.dp))
-                        TextButton(onClick = { page = currentPage - 1 }, enabled = currentPage > 0) { Text("Previous") }
-                        TextButton(onClick = { page = currentPage + 1 }, enabled = currentPage + 1 < pages) { Text("Next 3") }
                     }
                 }
                 3 -> Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -543,6 +535,7 @@ private fun JobCard(
     status: JobStatusNotice?,
     onGenerateCoverLetter: (Job) -> Unit,
     onCheckStatus: (Job) -> Unit,
+    onValidate: (Job) -> Unit,
     onApply: (String) -> Unit,
     onMarkApplied: (Job) -> Unit,
     onIgnore: (Job) -> Unit
@@ -570,11 +563,11 @@ private fun JobCard(
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                         JobCardDetails(match, status, Modifier.weight(1f))
                         Spacer(Modifier.width(16.dp))
-                        JobCardActions(job, Modifier.widthIn(max = 360.dp), onGenerateCoverLetter, onCheckStatus, onMarkApplied, onIgnore)
+                        JobCardActions(job, Modifier.widthIn(max = 420.dp), onGenerateCoverLetter, onCheckStatus, onValidate, onMarkApplied, onIgnore)
                     }
                 } else {
                     JobCardDetails(match, status, Modifier.fillMaxWidth())
-                    JobCardActions(job, Modifier.fillMaxWidth(), onGenerateCoverLetter, onCheckStatus, onMarkApplied, onIgnore)
+                    JobCardActions(job, Modifier.fillMaxWidth(), onGenerateCoverLetter, onCheckStatus, onValidate, onMarkApplied, onIgnore)
                 }
             }
         }
@@ -610,6 +603,7 @@ private fun JobCardActions(
     modifier: Modifier,
     onGenerateCoverLetter: (Job) -> Unit,
     onCheckStatus: (Job) -> Unit,
+    onValidate: (Job) -> Unit,
     onMarkApplied: (Job) -> Unit,
     onIgnore: (Job) -> Unit
 ) {
@@ -624,6 +618,7 @@ private fun JobCardActions(
                     Text("Generate Cover Letter")
                 }
             }
+            DisableSelection { OutlinedButton(onClick = { onValidate(job) }) { Text("Validate") } }
             DisableSelection { OutlinedButton(onClick = { onMarkApplied(job) }) { Text("Applied") } }
             DisableSelection { TextButton(onClick = { onCheckStatus(job) }) { Text("Check status") } }
             DisableSelection { TextButton(onClick = { onIgnore(job) }) { Text("Ignore") } }

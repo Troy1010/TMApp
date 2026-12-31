@@ -115,6 +115,93 @@ class JobSearchService {
         return prompt
     }
 
+    fun validationPrompt(job: Job): String = """
+        Investigate this job listing to determine whether it represents a **genuine, currently active job vacancy** or whether it's an evergreen recruiting advertisement, stale listing, or candidate-information collection operation.
+
+        Do not assume that a listing is legitimate or actively hiring simply because it appears on a reputable job board.
+
+        Perform the following investigation:
+
+        ### 1. Posting history
+
+        - Find the earliest known appearance of this exact job listing.
+        - Determine how long the position has been advertised.
+        - Look for evidence that the listing has been repeatedly reposted with updated dates.
+        - Search for identical or nearly identical advertisements across other job boards.
+        - Identify discrepancies in posting dates, descriptions, locations, and requirements.
+
+        ### 2. Actual hiring activity
+
+        - Determine whether the company appears to be actively recruiting for this specific position.
+        - Check the company's official careers page.
+        - Look for evidence of recent hiring for similar positions.
+        - Determine whether the position has a concrete vacancy or appears to be continuously collecting resumes.
+        - Check whether the application link leads to the company's actual recruiting system.
+
+        ### 3. Company legitimacy
+
+        - Verify that the company exists and is operating.
+        - Investigate its business history, website, employees, and online presence.
+        - Look for complaints about misleading recruiting practices, fake jobs, resume harvesting, or scams.
+        - Distinguish between evidence of a legitimate company and evidence of legitimate hiring.
+
+        ### 4. Application and privacy risks
+
+        - Determine what personal information the application requests.
+        - Identify whether the application is handled by the company or an unrelated third party.
+        - Look for suspicious requests for sensitive information, payments, identity documents, or financial information.
+        - Evaluate whether submitting a resume could unnecessarily expose personal information.
+
+        ### 5. Job quality and fit
+
+        - Identify the actual responsibilities and technical requirements.
+        - Check whether the compensation and employment arrangements are clearly specified.
+        - Identify contradictions between different versions of the advertisement.
+        - Evaluate whether the position appears to be a realistic opportunity or an unnecessarily broad candidate search.
+
+        ### 6. Final assessment
+
+        Provide:
+
+        **Verdict:** Choose one:
+
+        - Apply: credible evidence of an active vacancy.
+        - Apply cautiously: some uncertainty, but sufficient evidence to justify an application.
+        - Contact recruiter first: vacancy status needs verification.
+        - Avoid: substantial evidence of a stale, misleading, or suspicious listing.
+
+        **Evidence:**
+
+        - Earliest known posting date.
+        - Estimated time the listing has been circulating.
+        - Whether it appears on multiple job boards.
+        - Whether the company has an official, currently active listing.
+        - Any evidence of actual recent recruiting activity.
+
+        **Risk assessment:**
+
+        - Company legitimacy.
+        - Vacancy legitimacy.
+        - Resume/data harvesting risk.
+        - Application scam risk.
+
+        **Recommended next step:** Explain exactly what I should do before investing time in an application.
+
+        ### Research requirements
+
+        - Use web searches rather than relying exclusively on the job board's description.
+        - Search exact phrases from the job description to identify duplicates.
+        - Prioritize original company sources and actual recruiting platforms over aggregators.
+        - Cite sources for factual claims.
+        - Distinguish verified facts from speculation.
+        - Do not treat a recently updated posting date as proof that the position is new.
+        - Do not treat a company's existence as proof that a particular vacancy is real.
+        - If you cannot establish whether the position is actively hiring, explicitly say so.
+
+        Job listing to investigate:
+        ${job.url}
+    """.trimIndent()
+
     internal fun coverLetterPrompt(job: Job, profile: CoverLetterProfile = CoverLetterProfile()): String {
         val sources = Gson().toJson(mapOf(
             "resume" to profile.resume(),
