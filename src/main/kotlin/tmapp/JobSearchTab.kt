@@ -443,6 +443,7 @@ class JobSearchTab : TaskTab {
                                         ignoredUrls = ignoredUrls - job.url
                                         pendingUnignoreUrls = pendingUnignoreUrls - job.url
                                         storageError = null
+                                        selectLowerTab(0)
                                         scope.launch {
                                             runCatching { withContext(Dispatchers.IO) { service.unignoreListing(job.url) } }
                                                 .onFailure {
