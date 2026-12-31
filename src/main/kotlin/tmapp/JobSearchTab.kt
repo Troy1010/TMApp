@@ -635,24 +635,35 @@ private fun JobCardActions(
     onMarkApplied: (Job) -> Unit,
     onIgnore: (Job) -> Unit
 ) {
-    FlowRow(
+    Column(
         modifier,
-        horizontalArrangement = Arrangement.End,
-        verticalArrangement = Arrangement.Center,
-        maxItemsInEachRow = 3
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalAlignment = Alignment.End
     ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             DisableSelection {
                 FilledTonalButton(onClick = { onGenerateCoverLetter(job) }) {
                     Text("Generate Cover Letter")
                 }
             }
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             DisableSelection { OutlinedButton(onClick = { onValidate(job) }) { Text("Validate") } }
             DisableSelection {
-                OutlinedButton(onClick = { onValidateEvergreen(job) }) { Text("Validate evergreen-recruitment") }
+                OutlinedButton(onClick = { onValidateEvergreen(job) }) {
+                    Text("Validate evergreen-recruitment")
+                }
             }
-            DisableSelection { OutlinedButton(onClick = { onMarkApplied(job) }) { Text("Applied") } }
             DisableSelection { TextButton(onClick = { onCheckStatus(job) }) { Text("Check status") } }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)) {
+            DisableSelection { OutlinedButton(onClick = { onMarkApplied(job) }) { Text("Applied") } }
             DisableSelection { TextButton(onClick = { onIgnore(job) }) { Text("Ignore") } }
+        }
     }
 }
 
