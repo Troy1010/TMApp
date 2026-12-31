@@ -19,6 +19,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.SwingPanel
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -268,6 +270,16 @@ class JobSearchTab : TaskTab {
                                         ensureBrowserPanel().ask(chatGptPrompt, chatGptRequestId)
                                         selectLowerTab(3)
                                     },
+                                    onToggleReachedOut = {
+                                        updateAppliedListing(listing, listing.copy(reachedOut = !listing.reachedOut), scope)
+                                    },
+                                    onToggleFollowUp = {
+                                        updateAppliedListing(
+                                            listing,
+                                            listing.copy(followUpComplete = !listing.followUpComplete),
+                                            scope
+                                        )
+                                    },
                                     onUnmarkApplied = {
                                         appliedListings = appliedListings.filterNot { it.job.url == listing.job.url }
                                         appliedUrls = appliedUrls - listing.job.url
@@ -348,6 +360,12 @@ class JobSearchTab : TaskTab {
     }
 
     private fun openRecruiterEmail(job: Job) {
+        val recipient = runCatching {
+            val copiedText = java.awt.Toolkit.getDefaultToolkit().systemClipboard
+                .getData(java.awt.datatransfer.DataFlavor.stringFlavor) as? String
+            Regex("""[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}""")
+                .find(copiedText.orEmpty())?.value
+        }.getOrNull().orEmpty()
         val subject = "Following up: ${job.title}${job.company.takeIf { it.isNotBlank() }?.let { " at $it" }.orEmpty()}"
         val body = """Hello,
 
@@ -358,12 +376,28 @@ Job posting: ${job.url}
 Thank you,
 Troy Swanson"""
         fun encode(value: String) = URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20")
-        val mailto = java.net.URI.create("mailto:?subject=${encode(subject)}&body=${encode(body)}")
+        val mailto = java.net.URI.create("mailto:$recipient?subject=${encode(subject)}&body=${encode(body)}")
         try {
             java.awt.Desktop.getDesktop().mail(mailto)
         } catch (_: Exception) {
             try { java.awt.Desktop.getDesktop().browse(mailto) }
             catch (_: Exception) { }
+        }
+    }
+
+    private fun updateAppliedListing(
+        previous: AppliedListing,
+        updated: AppliedListing,
+        scope: kotlinx.coroutines.CoroutineScope
+    ) {
+        appliedListings = appliedListings.map { if (it.job.url == updated.job.url) updated else it }
+        storageError = null
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { service.saveAppliedListing(updated) } }
+                .onFailure {
+                    appliedListings = appliedListings.map { if (it.job.url == previous.job.url) previous else it }
+                    storageError = "TMApp couldn't save the applied listing task status."
+                }
         }
     }
 }
@@ -431,6 +465,8 @@ private fun AppliedListingCard(
     onOpenListing: () -> Unit,
     onReachOutToRecruiter: () -> Unit,
     onFindRecruiter: () -> Unit,
+    onToggleReachedOut: () -> Unit,
+    onToggleFollowUp: () -> Unit,
     onUnmarkApplied: () -> Unit
 ) {
     var showNotImplemented by remember { mutableStateOf(false) }
@@ -468,9 +504,29 @@ private fun AppliedListingCard(
             }
           }
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              OutlinedButton(onClick = onReachOutToRecruiter) { Text("Reach out to recruiter") }
               OutlinedButton(onClick = onFindRecruiter) { Text("Find recruiter") }
-              OutlinedButton(onClick = { showNotImplemented = true }) { Text("1 week follow-up") }
+              OutlinedButton(onClick = onReachOutToRecruiter) { Text("Email recruiter") }
+              OutlinedButton(onClick = { showNotImplemented = true }) { Text("Follow-up") }
+          }
+          Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = MaterialTheme.colorScheme.surfaceContainerLow,
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+          ) {
+              Column(Modifier.padding(end = 16.dp)) {
+                  Row(verticalAlignment = Alignment.CenterVertically) {
+                      Checkbox(checked = listing.reachedOut, onCheckedChange = { onToggleReachedOut() })
+                      Text("Reached out to recruiter", style = MaterialTheme.typography.bodyMedium)
+                      Spacer(Modifier.width(8.dp))
+                      TaskDueLabel(appliedLocalDate, earliestDay = 0, latestDay = 0, completed = listing.reachedOut)
+                  }
+                  Row(verticalAlignment = Alignment.CenterVertically) {
+                      Checkbox(checked = listing.followUpComplete, onCheckedChange = { onToggleFollowUp() })
+                      Text("Follow-up", style = MaterialTheme.typography.bodyMedium)
+                      Spacer(Modifier.width(8.dp))
+                      TaskDueLabel(appliedLocalDate, earliestDay = 6, latestDay = 8, completed = listing.followUpComplete)
+                  }
+              }
           }
         }
     }
@@ -483,6 +539,26 @@ private fun AppliedListingCard(
             }
         )
     }
+}
+
+@Composable
+private fun TaskDueLabel(appliedDate: LocalDate, earliestDay: Int, latestDay: Int, completed: Boolean) {
+    val today = LocalDate.now()
+    val earliestDate = appliedDate.plusDays(earliestDay.toLong())
+    val latestDate = appliedDate.plusDays(latestDay.toLong())
+    val (label, color) = when {
+        completed -> "Done" to Color(0xFFB0B0B0)
+        today.isBefore(earliestDate) -> {
+            val days = ChronoUnit.DAYS.between(today, earliestDate)
+            "In $days day${if (days == 1L) "" else "s"}" to Color(0xFFB0B0B0)
+        }
+        today.isAfter(latestDate) -> {
+            val days = ChronoUnit.DAYS.between(latestDate, today)
+            "$days day${if (days == 1L) "" else "s"} overdue" to Color(0xFFEF5350)
+        }
+        else -> "Due today" to Color(0xFFFFD54F)
+    }
+    Text(label, style = MaterialTheme.typography.bodySmall, color = color)
 }
 
 @Composable

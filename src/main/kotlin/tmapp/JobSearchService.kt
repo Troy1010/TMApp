@@ -16,7 +16,12 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 
 data class SearchResults(val jobs: List<Job>, val unavailable: List<String>)
-data class AppliedListing(val job: Job, val appliedAt: Long)
+data class AppliedListing(
+    val job: Job,
+    val appliedAt: Long,
+    val reachedOut: Boolean = false,
+    val followUpComplete: Boolean = false
+)
 
 class JobSearchService {
     private val cacheDir = Path.of(System.getProperty("user.home"), ".tmapp", "job-cache-v2")
