@@ -18,6 +18,12 @@ import kotlinx.coroutines.withContext
 import java.awt.Desktop
 import java.net.URI
 
+private data class JobStatusNotice(
+    val message: String,
+    val sourceTitle: String = "",
+    val sourceUrl: String = ""
+)
+
 class JobSearchTab : TaskTab {
     override val title = "Job Search"
     private val service = JobSearchService()
@@ -27,8 +33,8 @@ class JobSearchTab : TaskTab {
     private var browserError by mutableStateOf<String?>(null)
     private var confirmedClosedUrls by mutableStateOf(setOf<String>())
     private var checkingUrls by mutableStateOf(setOf<String>())
-    private var statusByUrl by mutableStateOf(emptyMap<String, String>())
-    private var closedMessage by mutableStateOf<String?>(null)
+    private var statusByUrl by mutableStateOf(emptyMap<String, JobStatusNotice>())
+    private var closedMessage by mutableStateOf<JobStatusNotice?>(null)
 
     private suspend fun load() {
         if (loading) return
@@ -80,7 +86,17 @@ class JobSearchTab : TaskTab {
                 if (unavailable > 0) " · $unavailable feeds unavailable" else "",
                 style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             closedMessage?.let { message ->
-                Text(message, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium)
+                Column {
+                    Text(message.message, color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.bodyMedium)
+                    if (message.sourceUrl.isNotBlank()) {
+                        DisableSelection {
+                            TextButton(onClick = { openUrl(message.sourceUrl) }) {
+                                Text(message.sourceTitle.ifBlank { "Source" })
+                            }
+                        }
+                    }
+                }
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -95,15 +111,30 @@ class JobSearchTab : TaskTab {
                                 statusByUrl = statusByUrl - job.url
                                 closedMessage = null
                                 try {
-                                    when (withContext(Dispatchers.IO) { service.checkAvailability(job) }) {
+                                    val result = withContext(Dispatchers.IO) { service.checkAvailability(job) }
+                                    when (result.availability) {
                                         JobAvailability.CLOSED -> {
                                             confirmedClosedUrls = confirmedClosedUrls + job.url
-                                            closedMessage = "${job.title} at ${job.company} was confirmed closed and removed."
+                                            closedMessage = JobStatusNotice(
+                                                "${job.title} at ${job.company} was confirmed closed and removed." +
+                                                    result.explanation.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty(),
+                                                result.sourceTitle,
+                                                result.sourceUrl
+                                            )
                                         }
-                                        JobAvailability.OPEN -> statusByUrl = statusByUrl +
-                                            (job.url to "The posting still appears open. Verify details on the employer page.")
-                                        JobAvailability.UNKNOWN -> statusByUrl = statusByUrl +
-                                            (job.url to "Could not confirm the posting status. It remains in results.")
+                                        JobAvailability.OPEN -> statusByUrl = statusByUrl + (job.url to JobStatusNotice(
+                                            "ChatGPT says this posting appears open." +
+                                                result.explanation.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty(),
+                                            result.sourceTitle,
+                                            result.sourceUrl
+                                        ))
+                                        JobAvailability.UNKNOWN -> statusByUrl = statusByUrl + (job.url to JobStatusNotice(
+                                            result.explanation.ifBlank {
+                                                "Could not confirm the posting status. It remains in results."
+                                            },
+                                            result.sourceTitle,
+                                            result.sourceUrl
+                                        ))
                                     }
                                 } finally {
                                     checkingUrls = checkingUrls - job.url
@@ -111,8 +142,10 @@ class JobSearchTab : TaskTab {
                             }
                         },
                         onApply = { url ->
-                            try { Desktop.getDesktop().browse(URI.create(url)) }
-                            catch (_: Exception) { browserError = url }
+                            openUrl(url)
+                        },
+                        onOpenSource = { url ->
+                            openUrl(url)
                         }
                     )
                 }
@@ -128,6 +161,11 @@ class JobSearchTab : TaskTab {
             AlertDialog(onDismissRequest = { browserError = null }, title = { Text("Could not open browser") },
                 text = { Text(url) }, confirmButton = { TextButton(onClick = { browserError = null }) { Text("Close") } })
         }
+    }
+
+    private fun openUrl(url: String) {
+        try { Desktop.getDesktop().browse(URI.create(url)) }
+        catch (_: Exception) { browserError = url }
     }
 }
 
@@ -148,9 +186,10 @@ private fun Choice(value: String, options: List<String>, onSelect: (String) -> U
 private fun JobCard(
     match: JobMatch,
     checking: Boolean,
-    status: String?,
+    status: JobStatusNotice?,
     onCheckStatus: (Job) -> Unit,
-    onApply: (String) -> Unit
+    onApply: (String) -> Unit,
+    onOpenSource: (String) -> Unit
 ) {
     val job = match.job
     Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(
@@ -184,8 +223,17 @@ private fun JobCard(
             Text("Why it fits · ${match.strengths}", style = MaterialTheme.typography.bodyMedium)
             Text("Check · ${match.cautions}", style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            status?.let { Text(it, style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary) }
+            status?.let { notice ->
+                Text(notice.message, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary)
+                if (notice.sourceUrl.isNotBlank()) {
+                    DisableSelection {
+                        TextButton(onClick = { onOpenSource(notice.sourceUrl) }) {
+                            Text(notice.sourceTitle.ifBlank { "Source" })
+                        }
+                    }
+                }
+            }
         }
     }
 }

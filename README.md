@@ -18,6 +18,12 @@ The first page favors a mix of engineering and adjacent roles when suitable matc
 
 Sources include Himalayas and selected public Greenhouse and Lever employer boards. Results are cached for six hours in `%USERPROFILE%\.tmapp\job-cache-v2`. Reload reuses fresh cached feeds. A status message reports unavailable feeds. Apply opens the source listing in your browser. TMApp does not submit applications or send your résumé to job boards.
 
+### Check a job's status with ChatGPT
+
+Select **Check status** on a listing to ask the OpenAI Responses API to verify it with web search. TMApp sends the job title, company name, and public posting URL. A confirmed closed listing is removed from the current results. Uncertain results remain visible.
+
+Set `OPENAI_API_KEY` in your Windows user environment, then restart TMApp. Keep the key out of source files and version control. OpenAI API usage is billed separately from a ChatGPT subscription.
+
 ## Automation
 
 Use the Automation tab to choose an AutoHotkey executable and a trusted .ahk script. Your existing `C:\TMLocal\Coding\AutoHotkey\Keyset_TM.ahk` is an optional script choice. Launch script starts it only when you press the button. The selected paths are saved locally.
