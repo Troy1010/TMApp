@@ -16,7 +16,7 @@ The search covers remote US listings and selected Chicago-area locations. Local 
 
 The first page favors a mix of engineering and adjacent roles when suitable matches exist. Use the role and location filters or Next 3 to browse more. Fit ratings are heuristic estimates based on titles and posting text. They do not verify qualifications or predict interviews.
 
-Sources include Himalayas and selected public Greenhouse and Lever employer boards. Results are cached for six hours in `%USERPROFILE%\.tmapp\job-cache-v2`. Reload reuses fresh cached feeds. A status message reports unavailable feeds. Use **Ignore** to hide a listing permanently; ignored posting URLs are stored in `%USERPROFILE%\.tmapp\ignored-job-listings.json`. Apply opens the source listing in your browser. TMApp does not submit applications or send your résumé to job boards.
+Sources include Himalayas and selected public Greenhouse and Lever employer boards. Results are cached for six hours in `%USERPROFILE%\.tmapp\job-cache-v2`. Reload reuses fresh cached feeds. A status message reports unavailable feeds. Use **Ignore** to hide a listing. The **Ignored** tab lists saved listings and lets you restore them with **Unignore**; entries are stored in `%USERPROFILE%\.tmapp\ignored-job-listings.json`. Apply opens the source listing in your browser. TMApp does not submit applications or send your résumé to job boards.
 
 ### Check a job's status with ChatGPT
 

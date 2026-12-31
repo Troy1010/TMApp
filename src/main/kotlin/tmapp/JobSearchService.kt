@@ -25,17 +25,28 @@ class JobSearchService {
     private val ignoredListingsFile = Path.of(System.getProperty("user.home"), ".tmapp", "ignored-job-listings.json")
     private val ignoredListingsLock = Any()
 
-    fun loadIgnoredListingUrls(): Set<String> = synchronized(ignoredListingsLock) {
+    fun loadIgnoredListings(): List<Job> = synchronized(ignoredListingsLock) {
         runCatching {
-            JsonParser.parseString(Files.readString(ignoredListingsFile)).asJsonArray
-                .map { it.asString }.toSet()
-        }.getOrDefault(emptySet())
+            JsonParser.parseString(Files.readString(ignoredListingsFile)).asJsonArray.mapNotNull { entry ->
+                if (entry.isJsonPrimitive && entry.asJsonPrimitive.isString) {
+                    val url = entry.asString
+                    Job("Previously ignored listing", "", "", url, "Saved", "", "", "", "")
+                } else runCatching { Gson().fromJson(entry, Job::class.java) }.getOrNull()
+            }.distinctBy { it.url }
+        }.getOrDefault(emptyList())
     }
 
-    fun ignoreListing(url: String) = synchronized(ignoredListingsLock) {
-        val ignored = loadIgnoredListingUrls() + url
+    fun ignoreListing(job: Job) = synchronized(ignoredListingsLock) {
+        val savedJob = job.copy(description = "", level = "", maxAnnualUsd = null)
+        val ignored = (loadIgnoredListings().filterNot { it.url == job.url } + savedJob)
         Files.createDirectories(ignoredListingsFile.parent)
-        Files.writeString(ignoredListingsFile, Gson().toJson(ignored.sorted()))
+        Files.writeString(ignoredListingsFile, Gson().toJson(ignored))
+    }
+
+    fun unignoreListing(url: String) = synchronized(ignoredListingsLock) {
+        val ignored = loadIgnoredListings().filterNot { it.url == url }
+        Files.createDirectories(ignoredListingsFile.parent)
+        Files.writeString(ignoredListingsFile, Gson().toJson(ignored))
     }
 
     private data class Feed(val name: String, val url: String, val kind: String, val company: String = "")
@@ -225,5 +236,3 @@ class JobSearchService {
         return "${match.value} · verify pay period" to max
     }
 }
-
-

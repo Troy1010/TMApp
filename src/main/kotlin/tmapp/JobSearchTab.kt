@@ -48,6 +48,7 @@ class JobSearchTab : TaskTab {
     private var chatGptRequestId by mutableLongStateOf(0L)
     private var statusByUrl by mutableStateOf(emptyMap<String, JobStatusNotice>())
     private var ignoredUrls by mutableStateOf(emptySet<String>())
+    private var ignoredJobs by mutableStateOf(emptyList<Job>())
     private var pendingIgnoreUrls by mutableStateOf(emptySet<String>())
     private var ignoreError by mutableStateOf<String?>(null)
 
@@ -75,7 +76,8 @@ class JobSearchTab : TaskTab {
         var lowerTab by rememberSaveable { mutableIntStateOf(0) }
         val scope = rememberCoroutineScope()
         LaunchedEffect(Unit) {
-            ignoredUrls = withContext(Dispatchers.IO) { service.loadIgnoredListingUrls() }
+            ignoredJobs = withContext(Dispatchers.IO) { service.loadIgnoredListings() }
+            ignoredUrls = ignoredJobs.mapTo(mutableSetOf()) { it.url }
             if (results == null) load()
         }
         val matches = remember(results, filter, family, location, ignoredUrls) {
@@ -91,6 +93,7 @@ class JobSearchTab : TaskTab {
                     lowerTab = 1
                     ensureBrowserPanel()
                 }, text = { Text("ChatGPT") })
+                Tab(selected = lowerTab == 2, onClick = { lowerTab = 2 }, text = { Text("Ignored") })
             }
             when (lowerTab) {
                 0 -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -127,10 +130,11 @@ class JobSearchTab : TaskTab {
                             LaunchedEffect(visibility.currentState, visibility.isIdle, pendingIgnore) {
                                 if (!visibility.currentState && visibility.isIdle && pendingIgnore) {
                                     ignoredUrls = ignoredUrls + url
+                                    ignoredJobs = (ignoredJobs.filterNot { it.url == url } + match.job)
                                     pendingIgnoreUrls = pendingIgnoreUrls - url
                                     ignoreError = null
                                     scope.launch {
-                                        runCatching { withContext(Dispatchers.IO) { service.ignoreListing(url) } }
+                                        runCatching { withContext(Dispatchers.IO) { service.ignoreListing(match.job) } }
                                             .onFailure { ignoreError = "This listing was hidden, but TMApp couldn't save the ignore preference." }
                                     }
                                 }
@@ -153,8 +157,8 @@ class JobSearchTab : TaskTab {
                                         ))
                                     },
                                     onApply = { applyUrl -> openUrl(applyUrl) },
-                                    onIgnore = { ignoredUrl ->
-                                        pendingIgnoreUrls = pendingIgnoreUrls + ignoredUrl
+                                    onIgnore = { ignoredJob ->
+                                        pendingIgnoreUrls = pendingIgnoreUrls + ignoredJob.url
                                     }
                                 )
                             }
@@ -167,7 +171,7 @@ class JobSearchTab : TaskTab {
                         TextButton(onClick = { page = currentPage + 1 }, enabled = currentPage + 1 < pages) { Text("Next 3") }
                     }
                 }
-                else -> Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                1 -> Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text("ChatGPT", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                         Text("Read the response here. TMApp will not interpret it automatically.",
@@ -180,6 +184,35 @@ class JobSearchTab : TaskTab {
                             factory = { panel.also { it.ask(chatGptPrompt, chatGptRequestId) } },
                             update = { it.ask(chatGptPrompt, chatGptRequestId) }
                         )
+                    }
+                }
+                else -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Ignored listings", style = MaterialTheme.typography.headlineMedium)
+                    ignoreError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                    if (ignoredJobs.isEmpty()) {
+                        Text("No ignored listings.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(ignoredJobs, key = { it.url }) { job ->
+                                IgnoredListingCard(
+                                    job = job,
+                                    onUnignore = {
+                                        ignoredJobs = ignoredJobs.filterNot { it.url == job.url }
+                                        ignoredUrls = ignoredUrls - job.url
+                                        ignoreError = null
+                                        scope.launch {
+                                            runCatching { withContext(Dispatchers.IO) { service.unignoreListing(job.url) } }
+                                                .onFailure {
+                                                    ignoredJobs = (ignoredJobs + job).distinctBy { it.url }
+                                                    ignoredUrls = ignoredUrls + job.url
+                                                    ignoreError = "TMApp couldn't save the unignore change."
+                                                }
+                                        }
+                                    },
+                                    onOpenListing = { openUrl(job.url) }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -217,7 +250,7 @@ private fun JobCard(
     status: JobStatusNotice?,
     onCheckStatus: (Job) -> Unit,
     onApply: (String) -> Unit,
-    onIgnore: (String) -> Unit
+    onIgnore: (Job) -> Unit
 ) {
     val job = match.job
     Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(
@@ -234,7 +267,7 @@ private fun JobCard(
                     Button(onClick = { onApply(job.url) }) { Text("Apply") }
                     DisableSelection {
                         TextButton(onClick = { onCheckStatus(job) }) { Text("Check status") }
-                        TextButton(onClick = { onIgnore(job.url) }) { Text("Ignore") }
+                        TextButton(onClick = { onIgnore(job) }) { Text("Ignore") }
                     }
                 }
             }
@@ -249,6 +282,30 @@ private fun JobCard(
             Text("Check · ${match.cautions}", style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             status?.let { Text(it.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+        }
+    }
+}
+
+@Composable
+private fun IgnoredListingCard(job: Job, onUnignore: () -> Unit, onOpenListing: () -> Unit) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.Top) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(job.title, style = MaterialTheme.typography.titleLarge)
+                if (job.company.isNotBlank()) Text(job.company, style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val details = listOf(job.arrangement, job.location, job.employment, job.salary)
+                    .filter { it.isNotBlank() }.joinToString(" · ")
+                if (details.isNotBlank()) Text(details, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = onOpenListing, contentPadding = PaddingValues(0.dp)) { Text("Open listing") }
+            }
+            Spacer(Modifier.width(12.dp))
+            OutlinedButton(onClick = onUnignore) { Text("Unignore") }
         }
     }
 }
