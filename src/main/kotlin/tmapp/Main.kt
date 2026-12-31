@@ -6,7 +6,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -126,25 +125,23 @@ private fun Workspace() {
     val restoredIndex = tasks.indexOfFirst { it.title == savedTitle }.takeIf { it >= 0 } ?: 0
     var selected by rememberSaveable { mutableIntStateOf(restoredIndex) }
     val stateHolder = rememberSaveableStateHolder()
-    SelectionContainer {
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column {
-                ScrollableTabRow(
-                    selectedTabIndex = selected,
-                    edgePadding = 16.dp,
-                    containerColor = MaterialTheme.colorScheme.surface
-                ) {
-                    tasks.forEachIndexed { index, task ->
-                        Tab(selected = selected == index, onClick = {
-                            selected = index
-                            preferences.put("selectedTaskTab", task.title)
-                        },
-                            text = { Text(task.title) })
-                    }
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Column {
+            ScrollableTabRow(
+                selectedTabIndex = selected,
+                edgePadding = 16.dp,
+                containerColor = MaterialTheme.colorScheme.surface
+            ) {
+                tasks.forEachIndexed { index, task ->
+                    Tab(selected = selected == index, onClick = {
+                        selected = index
+                        preferences.put("selectedTaskTab", task.title)
+                    },
+                        text = { Text(task.title) })
                 }
-                stateHolder.SaveableStateProvider(selected) {
-                    tasks[selected].Content()
-                }
+            }
+            stateHolder.SaveableStateProvider(selected) {
+                tasks[selected].Content()
             }
         }
     }
