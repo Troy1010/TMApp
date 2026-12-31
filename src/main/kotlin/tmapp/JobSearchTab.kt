@@ -26,6 +26,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.SwingPanel
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -661,6 +670,10 @@ private fun AppliedListingCard(
 ) {
     var showNotImplemented by remember { mutableStateOf(false) }
     val job = listing.job
+    val focusManager = LocalFocusManager.current
+    var recruiterContactValue by remember(job.url) {
+        mutableStateOf(TextFieldValue(listing.recruiterContact.orEmpty()))
+    }
     val appliedLocalDate = Instant.ofEpochMilli(listing.appliedAt).atZone(ZoneId.systemDefault()).toLocalDate()
     val appliedDate = appliedLocalDate.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
     val daysSinceApplied = ChronoUnit.DAYS.between(appliedLocalDate, LocalDate.now())
@@ -699,10 +712,32 @@ private fun AppliedListingCard(
               OutlinedButton(onClick = { showNotImplemented = true }) { Text("Follow-up") }
           }
           OutlinedTextField(
-              value = listing.recruiterContact.orEmpty(),
-              onValueChange = onRecruiterContactChange,
+              value = recruiterContactValue,
+              onValueChange = { value ->
+                  recruiterContactValue = value
+                  onRecruiterContactChange(value.text)
+              },
               label = { Text("Recruiter email or contact info") },
-              modifier = Modifier.fillMaxWidth(),
+              modifier = Modifier.fillMaxWidth().onPreviewKeyEvent { event ->
+                  if (event.key == Key.Enter && event.type == KeyEventType.KeyDown) {
+                      if (event.isShiftPressed) {
+                          val current = recruiterContactValue
+                          val start = minOf(current.selection.start, current.selection.end)
+                          val end = maxOf(current.selection.start, current.selection.end)
+                          val updatedText = current.text.substring(0, start) + "\n" + current.text.substring(end)
+                          recruiterContactValue = current.copy(
+                              text = updatedText,
+                              selection = TextRange(start + 1)
+                          )
+                          onRecruiterContactChange(updatedText)
+                      } else {
+                          focusManager.clearFocus()
+                      }
+                      true
+                  } else {
+                      false
+                  }
+              },
               minLines = 2,
               maxLines = 3
           )
@@ -847,6 +882,7 @@ private fun IgnoredListingCard(
     onSaveNote: (String) -> Unit
 ) {
     val job = listing.job
+    val focusManager = LocalFocusManager.current
     var note by remember(job.url) { mutableStateOf(listing.note) }
     val noteFocusRequester = remember(job.url) { FocusRequester() }
     LaunchedEffect(focusNote) {
