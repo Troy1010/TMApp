@@ -16,6 +16,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("net.java.dev.jna:jna:5.14.0")
+    implementation("me.friwi:jcefmaven:152.0.6")
 }
 
 kotlin {

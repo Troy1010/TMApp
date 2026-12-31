@@ -1,15 +1,10 @@
 Option Explicit
-Dim shell, fs, root, javaHome, javaw, command, result, q, jar, log, userEnvironment, apiKey
+Dim shell, fs, root, javaHome, javaw, command, result, q, jar, log
 Set shell = CreateObject("WScript.Shell")
 Set fs = CreateObject("Scripting.FileSystemObject")
 q = Chr(34)
 root = fs.GetParentFolderName(WScript.ScriptFullName)
 shell.CurrentDirectory = root
-Set userEnvironment = shell.Environment("USER")
-apiKey = userEnvironment("OPENAI_API_KEY")
-If Len(apiKey) > 0 Then
-    shell.Environment("PROCESS")("OPENAI_API_KEY") = apiKey
-End If
 javaHome = shell.ExpandEnvironmentStrings("%JAVA_HOME%")
 If Not fs.FileExists(javaHome & "\bin\javac.exe") Then
     javaHome = "C:\Program Files\Android\Android Studio\jbr"

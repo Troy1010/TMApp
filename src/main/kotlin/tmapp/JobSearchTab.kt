@@ -1,5 +1,6 @@
 package tmapp
 
+import com.google.gson.Gson
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -10,19 +11,26 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.awt.SwingPanel
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.awt.Desktop
-import java.net.URI
+import java.awt.BorderLayout
+import java.awt.Dimension
+import java.awt.Font
+import java.nio.file.Path
+import javax.swing.JLabel
+import javax.swing.JPanel
+import javax.swing.SwingConstants
+import javax.swing.SwingUtilities
+import org.cef.browser.CefBrowser
+import org.cef.handler.CefLoadHandlerAdapter
+import me.friwi.jcefmaven.CefAppBuilder
+import me.friwi.jcefmaven.MavenCefAppHandlerAdapter
 
-private data class JobStatusNotice(
-    val message: String,
-    val sourceTitle: String = "",
-    val sourceUrl: String = ""
-)
+private data class JobStatusNotice(val message: String)
 
 class JobSearchTab : TaskTab {
     override val title = "Job Search"
@@ -30,11 +38,12 @@ class JobSearchTab : TaskTab {
     private var results by mutableStateOf<SearchResults?>(null)
     private var loading by mutableStateOf(false)
     private var error by mutableStateOf<String?>(null)
-    private var browserError by mutableStateOf<String?>(null)
-    private var confirmedClosedUrls by mutableStateOf(setOf<String>())
-    private var checkingUrls by mutableStateOf(setOf<String>())
+    private var browserPanel by mutableStateOf<ChatGptBrowserPanel?>(null)
+    private var chatGptPrompt by mutableStateOf<String?>(null)
+    private var chatGptRequestId by mutableLongStateOf(0L)
     private var statusByUrl by mutableStateOf(emptyMap<String, JobStatusNotice>())
-    private var closedMessage by mutableStateOf<JobStatusNotice?>(null)
+    private var ignoredUrls by mutableStateOf(emptySet<String>())
+    private var ignoreError by mutableStateOf<String?>(null)
 
     private suspend fun load() {
         if (loading) return
@@ -57,115 +66,111 @@ class JobSearchTab : TaskTab {
         var location by rememberSaveable { mutableStateOf("All locations") }
         var filter by rememberSaveable { mutableStateOf("") }
         var page by rememberSaveable { mutableIntStateOf(0) }
+        var lowerTab by rememberSaveable { mutableIntStateOf(0) }
         val scope = rememberCoroutineScope()
-        LaunchedEffect(Unit) { if (results == null) load() }
-        val matches = remember(results, filter, family, location, confirmedClosedUrls) {
-            JobMatcher.select(results?.jobs.orEmpty().filterNot { it.url in confirmedClosedUrls }, filter, family, location)
+        LaunchedEffect(Unit) {
+            ignoredUrls = withContext(Dispatchers.IO) { service.loadIgnoredListingUrls() }
+            if (results == null) load()
+        }
+        val matches = remember(results, filter, family, location, ignoredUrls) {
+            JobMatcher.select(results?.jobs.orEmpty().filterNot { it.url in ignoredUrls }, filter, family, location)
         }
         val pages = maxOf(1, (matches.size + 2) / 3)
         val currentPage = page.coerceIn(0, pages - 1)
 
-        Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Job Search", style = MaterialTheme.typography.headlineMedium)
-            Text("Remote and Chicago-area opportunities ranked for your background",
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Choice(family, listOf("All roles", "Android", "Software engineering", "Support", "QA automation", "Implementation / solutions")) {
-                    family = it; page = 0
-                }
-                Choice(location, listOf("All locations", "Remote", "Local")) { location = it; page = 0 }
+        Column(Modifier.fillMaxSize()) {
+            ScrollableTabRow(selectedTabIndex = lowerTab, edgePadding = 0.dp) {
+                Tab(selected = lowerTab == 0, onClick = { lowerTab = 0 }, text = { Text("Base") })
+                Tab(selected = lowerTab == 1, onClick = {
+                    lowerTab = 1
+                    ensureBrowserPanel()
+                }, text = { Text("ChatGPT") })
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(filter, { filter = it; page = 0 }, Modifier.weight(1f),
-                    label = { Text("Filter title, company or location") }, singleLine = true)
-                FilledTonalButton(onClick = { scope.launch { load() } }, enabled = !loading) { Text("Reload") }
-            }
-            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            val unavailable = results?.unavailable?.size ?: 0
-            Text(if (loading) "Searching public job boards…" else "${matches.size} matches" +
-                if (unavailable > 0) " · $unavailable feeds unavailable" else "",
-                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            closedMessage?.let { message ->
-                Column {
-                    Text(message.message, color = MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.bodyMedium)
-                    if (message.sourceUrl.isNotBlank()) {
-                        DisableSelection {
-                            TextButton(onClick = { openUrl(message.sourceUrl) }) {
-                                Text(message.sourceTitle.ifBlank { "Source" })
-                            }
+            when (lowerTab) {
+                0 -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Job Search", style = MaterialTheme.typography.headlineMedium)
+                    Text("Remote and Chicago-area opportunities ranked for your background",
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Choice(family, listOf("All roles", "Android", "Software engineering", "Support", "QA automation", "Implementation / solutions")) {
+                            family = it; page = 0
                         }
+                        Choice(location, listOf("All locations", "Remote", "Local")) { location = it; page = 0 }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(filter, { filter = it; page = 0 }, Modifier.weight(1f),
+                            label = { Text("Filter title, company or location") }, singleLine = true)
+                        FilledTonalButton(onClick = { scope.launch { load() } }, enabled = !loading) { Text("Reload") }
+                    }
+                    if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    val unavailable = results?.unavailable?.size ?: 0
+                    Text(if (loading) "Searching public job boards…" else "${matches.size} matches" +
+                        if (unavailable > 0) " · $unavailable feeds unavailable" else "",
+                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+                    ignoreError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+
+                    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(matches.drop(currentPage * 3).take(3), key = { it.job.url }) { match ->
+                            JobCard(
+                                match = match,
+                                status = statusByUrl[match.job.url],
+                                onCheckStatus = { job ->
+                                    chatGptRequestId++
+                                    chatGptPrompt = service.chatGptPrompt(job)
+                                    ensureBrowserPanel().ask(chatGptPrompt, chatGptRequestId)
+                                    lowerTab = 1
+                                    statusByUrl = statusByUrl + (job.url to JobStatusNotice(
+                                        "Prompt sent. Read ChatGPT's reply in the ChatGPT tab, then return to Base."
+                                    ))
+                                },
+                                onApply = { url -> openUrl(url) },
+                                onIgnore = { url ->
+                                    ignoredUrls = ignoredUrls + url
+                                    ignoreError = null
+                                    scope.launch {
+                                        runCatching { withContext(Dispatchers.IO) { service.ignoreListing(url) } }
+                                            .onFailure { ignoreError = "This listing was hidden, but TMApp couldn't save the ignore preference." }
+                                    }
+                                }
+                            )
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Page ${currentPage + 1} of $pages", style = MaterialTheme.typography.labelLarge)
+                        Spacer(Modifier.width(12.dp))
+                        TextButton(onClick = { page = currentPage - 1 }, enabled = currentPage > 0) { Text("Previous") }
+                        TextButton(onClick = { page = currentPage + 1 }, enabled = currentPage + 1 < pages) { Text("Next 3") }
+                    }
+                }
+                else -> Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("ChatGPT", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                        Text("Read the response here. TMApp will not interpret it automatically.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    val panel = browserPanel
+                    if (panel != null) {
+                        SwingPanel(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { panel.also { it.ask(chatGptPrompt, chatGptRequestId) } },
+                            update = { it.ask(chatGptPrompt, chatGptRequestId) }
+                        )
                     }
                 }
             }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(matches.drop(currentPage * 3).take(3), key = { it.job.url }) { match ->
-                    JobCard(
-                        match = match,
-                        checking = match.job.url in checkingUrls,
-                        status = statusByUrl[match.job.url],
-                        onCheckStatus = { job ->
-                            scope.launch {
-                                checkingUrls = checkingUrls + job.url
-                                statusByUrl = statusByUrl - job.url
-                                closedMessage = null
-                                try {
-                                    val result = withContext(Dispatchers.IO) { service.checkAvailability(job) }
-                                    when (result.availability) {
-                                        JobAvailability.CLOSED -> {
-                                            confirmedClosedUrls = confirmedClosedUrls + job.url
-                                            closedMessage = JobStatusNotice(
-                                                "${job.title} at ${job.company} was confirmed closed and removed." +
-                                                    result.explanation.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty(),
-                                                result.sourceTitle,
-                                                result.sourceUrl
-                                            )
-                                        }
-                                        JobAvailability.OPEN -> statusByUrl = statusByUrl + (job.url to JobStatusNotice(
-                                            "ChatGPT says this posting appears open." +
-                                                result.explanation.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty(),
-                                            result.sourceTitle,
-                                            result.sourceUrl
-                                        ))
-                                        JobAvailability.UNKNOWN -> statusByUrl = statusByUrl + (job.url to JobStatusNotice(
-                                            result.explanation.ifBlank {
-                                                "Could not confirm the posting status. It remains in results."
-                                            },
-                                            result.sourceTitle,
-                                            result.sourceUrl
-                                        ))
-                                    }
-                                } finally {
-                                    checkingUrls = checkingUrls - job.url
-                                }
-                            }
-                        },
-                        onApply = { url ->
-                            openUrl(url)
-                        },
-                        onOpenSource = { url ->
-                            openUrl(url)
-                        }
-                    )
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                Text("Page ${currentPage + 1} of $pages", style = MaterialTheme.typography.labelLarge)
-                Spacer(Modifier.width(12.dp))
-                TextButton(onClick = { page = currentPage - 1 }, enabled = currentPage > 0) { Text("Previous") }
-                TextButton(onClick = { page = currentPage + 1 }, enabled = currentPage + 1 < pages) { Text("Next 3") }
-            }
-        }
-        browserError?.let { url ->
-            AlertDialog(onDismissRequest = { browserError = null }, title = { Text("Could not open browser") },
-                text = { Text(url) }, confirmButton = { TextButton(onClick = { browserError = null }) { Text("Close") } })
         }
     }
 
+    private fun ensureBrowserPanel(): ChatGptBrowserPanel {
+        val existing = browserPanel
+        if (existing != null) return existing
+        return ChatGptBrowserPanel().also { browserPanel = it }
+    }
+
     private fun openUrl(url: String) {
-        try { Desktop.getDesktop().browse(URI.create(url)) }
-        catch (_: Exception) { browserError = url }
+        try { java.awt.Desktop.getDesktop().browse(java.net.URI.create(url)) }
+        catch (_: Exception) { }
     }
 }
 
@@ -185,16 +190,14 @@ private fun Choice(value: String, options: List<String>, onSelect: (String) -> U
 @Composable
 private fun JobCard(
     match: JobMatch,
-    checking: Boolean,
     status: JobStatusNotice?,
     onCheckStatus: (Job) -> Unit,
     onApply: (String) -> Unit,
-    onOpenSource: (String) -> Unit
+    onIgnore: (String) -> Unit
 ) {
     val job = match.job
     Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(
-        containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        modifier = Modifier.fillMaxWidth()) {
+        containerColor = MaterialTheme.colorScheme.surfaceContainer), modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f)) {
@@ -206,15 +209,13 @@ private fun JobCard(
                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Button(onClick = { onApply(job.url) }) { Text("Apply") }
                     DisableSelection {
-                        TextButton(onClick = { onCheckStatus(job) }, enabled = !checking) {
-                            Text(if (checking) "Checking…" else "Check status")
-                        }
+                        TextButton(onClick = { onCheckStatus(job) }) { Text("Check status") }
+                        TextButton(onClick = { onIgnore(job.url) }) { Text("Ignore") }
                     }
                 }
             }
             Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.secondaryContainer) {
-                Text("${match.rating} · ${match.family} · ${job.source}",
-                    Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                Text("${match.rating} · ${match.family} · ${job.source}", Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
             }
             Text(listOf(job.arrangement, job.location, job.employment.ifBlank { "Type not listed" },
@@ -223,16 +224,130 @@ private fun JobCard(
             Text("Why it fits · ${match.strengths}", style = MaterialTheme.typography.bodyMedium)
             Text("Check · ${match.cautions}", style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            status?.let { notice ->
-                Text(notice.message, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary)
-                if (notice.sourceUrl.isNotBlank()) {
-                    DisableSelection {
-                        TextButton(onClick = { onOpenSource(notice.sourceUrl) }) {
-                            Text(notice.sourceTitle.ifBlank { "Source" })
-                        }
-                    }
+            status?.let { Text(it.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+        }
+    }
+}
+
+/** Chromium browser hosted by Swing; initialization and native runtime download happen only on demand. */
+private class ChatGptBrowserPanel : JPanel(BorderLayout()) {
+    @Volatile private var browser: CefBrowser? = null
+    @Volatile private var pendingPrompt: String? = null
+    @Volatile private var pendingRequestId = -1L
+    @Volatile private var pageReady = false
+    @Volatile private var lastRequestId = -1L
+
+    init {
+        background = java.awt.Color(30, 30, 30)
+        preferredSize = Dimension(900, 504)
+        val label = JLabel("Starting embedded browser…", SwingConstants.CENTER)
+        label.foreground = java.awt.Color.WHITE
+        label.font = label.font.deriveFont(Font.PLAIN, 14f)
+        add(label, BorderLayout.CENTER)
+        Thread({ initializeBrowser() }, "tmapp-chatgpt-browser-init").apply { isDaemon = true; start() }
+    }
+
+    fun ask(prompt: String?, requestId: Long) {
+        if (prompt.isNullOrBlank() || requestId == lastRequestId) return
+        lastRequestId = requestId
+        pendingPrompt = prompt
+        pendingRequestId = requestId
+        if (pageReady) {
+            pendingPrompt = null
+            browser?.let { cefBrowser ->
+                SwingUtilities.invokeLater { submitPrompt(cefBrowser, prompt, requestId) }
+            }
+        }
+    }
+
+    private fun submitPrompt(cefBrowser: CefBrowser, prompt: String, requestId: Long) {
+        val frame = cefBrowser.mainFrame ?: return
+        submitPrompt(frame, prompt, requestId)
+    }
+
+    private fun submitPrompt(frame: org.cef.browser.CefFrame, prompt: String, requestId: Long) {
+        val promptLiteral = Gson().toJson(prompt)
+        val script = """
+            (() => {
+              const prompt = $promptLiteral;
+              const requestId = $requestId;
+              if (window.__tmappPromptTimer) clearInterval(window.__tmappPromptTimer);
+              let attempts = 0;
+              window.__tmappPromptTimer = setInterval(() => {
+                attempts++;
+                const editor = document.querySelector('#prompt-textarea')
+                  || document.querySelector('[contenteditable="true"]')
+                  || document.querySelector('textarea');
+                if (!editor) {
+                  if (attempts > 60) clearInterval(window.__tmappPromptTimer);
+                  return;
                 }
+                editor.focus();
+                if (editor.isContentEditable) {
+                  document.execCommand('selectAll', false, null);
+                  document.execCommand('insertText', false, prompt);
+                } else {
+                  const proto = editor.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+                  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+                  if (setter) setter.call(editor, prompt); else editor.value = prompt;
+                  editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: prompt }));
+                }
+                const entered = (editor.value || editor.innerText || '').trim();
+                const send = document.querySelector('button[data-testid="send-button"]')
+                  || [...document.querySelectorAll('button')].find(button => /send/i.test(button.getAttribute('aria-label') || ''));
+                if (entered && send && !send.disabled) {
+                  send.click();
+                  clearInterval(window.__tmappPromptTimer);
+                } else if (attempts > 60) {
+                  clearInterval(window.__tmappPromptTimer);
+                }
+              }, 500);
+            })();
+        """.trimIndent()
+        frame.executeJavaScript(script, "https://chatgpt.com/", 0)
+    }
+
+    private fun initializeBrowser() {
+        try {
+            val installDir = Path.of(System.getProperty("user.home"), ".tmapp", "jcef-runtime").toFile()
+            val profileDir = Path.of(System.getProperty("user.home"), ".tmapp", "chatgpt-browser").toFile()
+            profileDir.mkdirs()
+            val builder = CefAppBuilder()
+            builder.setInstallDir(installDir)
+            builder.cefSettings.cache_path = profileDir.absolutePath
+            builder.cefSettings.windowless_rendering_enabled = false
+            builder.setAppHandler(object : MavenCefAppHandlerAdapter() {})
+            val cefApp = builder.build()
+            val cefClient = cefApp.createClient()
+            cefClient.addLoadHandler(object : CefLoadHandlerAdapter() {
+                override fun onLoadStart(cefBrowser: CefBrowser, frame: org.cef.browser.CefFrame, transitionType: org.cef.network.CefRequest.TransitionType) {
+                    if (frame.isMain) pageReady = false
+                }
+                override fun onLoadEnd(cefBrowser: CefBrowser, frame: org.cef.browser.CefFrame, httpStatusCode: Int) {
+                    if (!frame.isMain) return
+                    pageReady = true
+                    val prompt = pendingPrompt ?: return
+                    val requestId = pendingRequestId
+                    pendingPrompt = null
+                    submitPrompt(frame, prompt, requestId)
+                }
+            })
+            val cefBrowser = cefClient.createBrowser("https://chatgpt.com/", false, false)
+            browser = cefBrowser
+            SwingUtilities.invokeLater {
+                removeAll()
+                add(cefBrowser.uiComponent, BorderLayout.CENTER)
+                revalidate()
+                repaint()
+            }
+        } catch (e: Exception) {
+            SwingUtilities.invokeLater {
+                removeAll()
+                val label = JLabel("Could not start ChatGPT's embedded browser: ${e.message ?: "browser initialization failed"}", SwingConstants.CENTER)
+                label.foreground = java.awt.Color.WHITE
+                add(label, BorderLayout.CENTER)
+                revalidate()
+                repaint()
             }
         }
     }

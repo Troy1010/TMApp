@@ -1,6 +1,6 @@
 package tmapp
 
-import com.google.gson.JsonElement
+import com.google.gson.Gson
 import com.google.gson.JsonParser
 import java.net.URI
 import java.net.URLEncoder
@@ -17,176 +17,40 @@ import java.util.concurrent.Executors
 
 data class SearchResults(val jobs: List<Job>, val unavailable: List<String>)
 
-enum class JobAvailability { OPEN, CLOSED, UNKNOWN }
-data class JobAvailabilityResult(
-    val availability: JobAvailability,
-    val explanation: String = "",
-    val sourceTitle: String = "",
-    val sourceUrl: String = ""
-)
-
 class JobSearchService {
     private val cacheDir = Path.of(System.getProperty("user.home"), ".tmapp", "job-cache-v2")
     private val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(12))
         .followRedirects(HttpClient.Redirect.NORMAL).build()
-    private val availabilityClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(12))
-        .followRedirects(HttpClient.Redirect.NORMAL).build()
     private val ttl = Duration.ofHours(6).toMillis()
+    private val ignoredListingsFile = Path.of(System.getProperty("user.home"), ".tmapp", "ignored-job-listings.json")
+    private val ignoredListingsLock = Any()
+
+    fun loadIgnoredListingUrls(): Set<String> = synchronized(ignoredListingsLock) {
+        runCatching {
+            JsonParser.parseString(Files.readString(ignoredListingsFile)).asJsonArray
+                .map { it.asString }.toSet()
+        }.getOrDefault(emptySet())
+    }
+
+    fun ignoreListing(url: String) = synchronized(ignoredListingsLock) {
+        val ignored = loadIgnoredListingUrls() + url
+        Files.createDirectories(ignoredListingsFile.parent)
+        Files.writeString(ignoredListingsFile, Gson().toJson(ignored.sorted()))
+    }
 
     private data class Feed(val name: String, val url: String, val kind: String, val company: String = "")
 
-    fun checkAvailability(job: Job): JobAvailabilityResult {
-        val apiKey = System.getenv("OPENAI_API_KEY")?.trim().orEmpty()
-        if (apiKey.isEmpty()) return JobAvailabilityResult(
-            JobAvailability.UNKNOWN,
-            "Set OPENAI_API_KEY in your Windows user environment and restart TMApp."
-        )
+    fun chatGptPrompt(job: Job): String {
+        val prompt = """
+            Check whether this specific job posting is currently accepting applications. Use web search and prioritize the employer's current careers page over job aggregators. Verify this exact role; if you cannot confirm it, say uncertain. Give a concise verdict, brief reasoning, and source links. Do not apply to the job.
 
-        val uri = runCatching { URI.create(job.url) }.getOrNull()
-            ?: return JobAvailabilityResult(JobAvailability.UNKNOWN, "The posting URL is invalid.")
-        val host = uri.host?.lowercase().orEmpty()
-        if (uri.scheme != "https" || !(host == "himalayas.app" || host == "greenhouse.io" ||
-                host.endsWith(".greenhouse.io") || host.endsWith(".lever.co")))
-            return JobAvailabilityResult(JobAvailability.UNKNOWN, "The posting source is not supported for this check.")
-
-        return runCatching {
-            val input = """
-                Check whether this specific job posting is currently open or closed.
-                Use web search and inspect the employer's current job page where possible.
-                Treat an old search result, cached listing, or a page that cannot be verified as uncertain.
-                Return closed only when a reliable current source says the role is closed, expired, or filled.
-                Return open only when a reliable current source shows this exact role is accepting applications.
-                Give a short explanation and the best source URL you used.
-
-                Job title: ${job.title}
-                Company: ${job.company}
-                Posting URL: ${job.url}
-            """.trimIndent()
-            val schema = JsonParser.parseString("""
-                {
-                  "type":"object",
-                  "properties":{
-                    "status":{"type":"string","enum":["open","closed","uncertain"]},
-                    "explanation":{"type":"string"},
-                    "source_title":{"type":"string"},
-                    "source_url":{"type":"string"}
-                  },
-                  "required":["status","explanation","source_title","source_url"],
-                  "additionalProperties":false
-                }
-            """).asJsonObject
-            val requestBody = com.google.gson.JsonObject().apply {
-                addProperty("model", "gpt-6.3-astra")
-                addProperty("input", input)
-                add("tools", JsonParser.parseString("""[{"type":"web_search","search_context_size":"low"}]"""))
-                add("max_tool_calls", com.google.gson.JsonPrimitive(3))
-                add("text", JsonParser.parseString("""
-                    {"format":{"type":"json_schema","name":"job_status","strict":true,"schema":${schema}}}
-                """))
-            }
-            val request = HttpRequest.newBuilder(URI.create("https://api.openai.com/v1/responses"))
-                .timeout(Duration.ofSeconds(90))
-                .header("Authorization", "Bearer $apiKey")
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(requestBody.toString())).build()
-            var response = availabilityClient.send(request, HttpResponse.BodyHandlers.ofString())
-            if (response.statusCode() == 429) {
-                val apiError = readApiError(response.body())
-                if (apiError.code.orEmpty().contains("rate_limit", true) ||
-                    apiError.type.orEmpty().contains("rate_limit", true) ||
-                    apiError.message.orEmpty().contains("rate limit", true)) {
-                    val retryAfter = retryAfterSeconds(response)
-                    val waitSeconds = retryAfter ?: 2L
-                    if (waitSeconds in 1..5) {
-                        Thread.sleep(waitSeconds * 1000)
-                        response = availabilityClient.send(request, HttpResponse.BodyHandlers.ofString())
-                    }
-                }
-            }
-            if (response.statusCode() !in 200..299)
-                return@runCatching JobAvailabilityResult(
-                    JobAvailability.UNKNOWN,
-                    describeApiError(response.statusCode(), response.body(), retryAfterSeconds(response))
-                )
-
-            val root = JsonParser.parseString(response.body()).asJsonObject
-            val text = root.getAsJsonArray("output")?.flatMap { item ->
-                val output = item.asJsonObject
-                if (output.get("type")?.asString != "message") return@flatMap emptyList()
-                output.getAsJsonArray("content")?.mapNotNull { content ->
-                    content.asJsonObject.takeIf { it.get("type")?.asString == "output_text" }
-                        ?.get("text")?.asString
-                }.orEmpty()
-            }?.joinToString("\n").orEmpty()
-            if (text.isBlank()) return@runCatching JobAvailabilityResult(
-                JobAvailability.UNKNOWN,
-                "ChatGPT did not return a usable status."
-            )
-
-            val result = JsonParser.parseString(text).asJsonObject
-            val availability = when (result.get("status")?.asString?.lowercase()) {
-                "open" -> JobAvailability.OPEN
-                "closed" -> JobAvailability.CLOSED
-                else -> JobAvailability.UNKNOWN
-            }
-            val sourceUrl = result.get("source_url")?.asString.orEmpty()
-            val validSourceUrl = runCatching {
-                val source = URI.create(sourceUrl)
-                source.scheme == "https" && !source.host.isNullOrBlank()
-            }.getOrDefault(false)
-            JobAvailabilityResult(
-                availability,
-                result.get("explanation")?.asString.orEmpty(),
-                result.get("source_title")?.asString.orEmpty(),
-                if (validSourceUrl) sourceUrl else ""
-            )
-        }.getOrElse { error ->
-            JobAvailabilityResult(
-                JobAvailability.UNKNOWN,
-                error.message?.takeIf { it.isNotBlank() } ?: "ChatGPT could not check the listing."
-            )
-        }
+            Job title: ${job.title}
+            Company: ${job.company}
+            Posting URL: ${job.url}
+        """.trimIndent()
+        return prompt
     }
 
-
-    private data class ApiError(val code: String?, val type: String?, val message: String?)
-
-    private fun readApiError(body: String): ApiError = runCatching {
-        val error = JsonParser.parseString(body).asJsonObject.getAsJsonObject("error")
-        ApiError(
-            error?.get("code")?.takeUnless { it.isJsonNull }?.asString,
-            error?.get("type")?.takeUnless { it.isJsonNull }?.asString,
-            error?.get("message")?.takeUnless { it.isJsonNull }?.asString
-        )
-    }.getOrDefault(ApiError(null, null, null))
-
-    private fun retryAfterSeconds(response: HttpResponse<*>): Long? =
-        response.headers().firstValue("Retry-After").orElse(null)?.trim()?.let { value ->
-            value.toDoubleOrNull()?.toLong()
-                ?: Regex("^([0-9]+(?:\\.[0-9]+)?)\\s*s$", RegexOption.IGNORE_CASE)
-                    .matchEntire(value)?.groupValues?.get(1)?.toDoubleOrNull()?.toLong()
-        }?.coerceAtLeast(0)
-
-    private fun describeApiError(status: Int, body: String, retryAfter: Long?): String {
-        val error = readApiError(body)
-        val code = error.code.orEmpty().lowercase()
-        val detail = error.message?.trim()?.takeIf { it.isNotEmpty() }
-        if (status == 429 && (code.contains("quota") || code.contains("billing") ||
-                code.contains("spend_limit") || code.contains("usage_limit"))) {
-            return "The OpenAI API project is out of quota or has reached its spending limit. Check API billing and project limits. ChatGPT subscriptions do not include API usage."
-        }
-        if (status == 429) {
-            val wait = retryAfter?.let { " Try again in about $it seconds." }.orEmpty()
-            return "The OpenAI API rate limit was reached. Wait briefly, then use Check status again.$wait" +
-                detail?.let { " ($it)" }.orEmpty()
-        }
-        if (status == 401) return "The OpenAI API rejected the key. Check OPENAI_API_KEY and restart TMApp."
-        if (status == 403) return "The OpenAI API key or project does not have access to this request." +
-            detail?.let { " $it" }.orEmpty()
-        return "OpenAI API request failed (HTTP $status)" +
-            error.code?.let { " · $it" }.orEmpty() +
-            detail?.let { " · $it" }.orEmpty()
-    }
     fun load(): SearchResults {
         val searches = listOf("Android developer", "Kotlin engineer", "Java developer", "C# .NET developer",
             "full stack developer", "application support engineer", "technical support engineer",

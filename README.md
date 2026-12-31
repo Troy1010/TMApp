@@ -16,13 +16,11 @@ The search covers remote US listings and selected Chicago-area locations. Local 
 
 The first page favors a mix of engineering and adjacent roles when suitable matches exist. Use the role and location filters or Next 3 to browse more. Fit ratings are heuristic estimates based on titles and posting text. They do not verify qualifications or predict interviews.
 
-Sources include Himalayas and selected public Greenhouse and Lever employer boards. Results are cached for six hours in `%USERPROFILE%\.tmapp\job-cache-v2`. Reload reuses fresh cached feeds. A status message reports unavailable feeds. Apply opens the source listing in your browser. TMApp does not submit applications or send your résumé to job boards.
+Sources include Himalayas and selected public Greenhouse and Lever employer boards. Results are cached for six hours in `%USERPROFILE%\.tmapp\job-cache-v2`. Reload reuses fresh cached feeds. A status message reports unavailable feeds. Use **Ignore** to hide a listing permanently; ignored posting URLs are stored in `%USERPROFILE%\.tmapp\ignored-job-listings.json`. Apply opens the source listing in your browser. TMApp does not submit applications or send your résumé to job boards.
 
 ### Check a job's status with ChatGPT
 
-Select **Check status** on a listing to ask the OpenAI Responses API to verify it with web search. TMApp sends the job title, company name, and public posting URL. A confirmed closed listing is removed from the current results. Uncertain results remain visible.
-
-Set `OPENAI_API_KEY` in your Windows user environment, then restart TMApp. Keep the key out of source files and version control. OpenAI API usage is billed separately from a ChatGPT subscription.
+Job Search has a second tab row: **Base** contains listings and filters, and **ChatGPT** contains the embedded browser. **Check status** sends a prompt for that listing and switches to ChatGPT so you can read the response yourself. Return to Base when you are ready. The prompt includes the job title, company, and public posting URL. ChatGPT's sign-in session is stored locally in `%USERPROFILE%\.tmapp\chatgpt-browser`. Sign in inside the panel the first time if needed. TMApp does not use an API key or send your résumé for this check. The Chromium runtime downloads on first use and is cached in `%USERPROFILE%\.tmapp\jcef-runtime`.
 
 ## Automation
 
@@ -36,5 +34,3 @@ Use the Automation tab to choose an AutoHotkey executable and a trusted .ahk scr
 ```
 
 New tabs implement the composable `TaskTab.Content()` and are registered in `Main.kt`. Shared Material 3 colors live in `BudgetValueTheme.kt`.
-
-

@@ -18,7 +18,6 @@ interface TaskTab {
     @Composable fun Content()
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Workspace() {
     val tasks = remember { listOf(JobSearchTab(), AutomationTab()) }
@@ -27,10 +26,6 @@ private fun Workspace() {
     SelectionContainer {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Column {
-                TopAppBar(
-                    title = { Text("TMApp") },
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
-                )
                 ScrollableTabRow(
                     selectedTabIndex = selected,
                     edgePadding = 16.dp,
