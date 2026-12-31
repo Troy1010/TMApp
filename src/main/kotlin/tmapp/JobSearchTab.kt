@@ -28,6 +28,8 @@ import java.awt.BorderLayout
 import java.awt.Dimension
 import java.awt.Font
 import java.nio.file.Path
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -259,6 +261,13 @@ class JobSearchTab : TaskTab {
                                 AppliedListingCard(
                                     listing = listing,
                                     onOpenListing = { openUrl(listing.job.url) },
+                                    onReachOutToRecruiter = { openRecruiterEmail(listing.job) },
+                                    onFindRecruiter = {
+                                        chatGptRequestId++
+                                        chatGptPrompt = service.recruiterPrompt(listing.job)
+                                        ensureBrowserPanel().ask(chatGptPrompt, chatGptRequestId)
+                                        selectLowerTab(3)
+                                    },
                                     onUnmarkApplied = {
                                         appliedListings = appliedListings.filterNot { it.job.url == listing.job.url }
                                         appliedUrls = appliedUrls - listing.job.url
@@ -337,6 +346,26 @@ class JobSearchTab : TaskTab {
         try { java.awt.Desktop.getDesktop().browse(java.net.URI.create(url)) }
         catch (_: Exception) { }
     }
+
+    private fun openRecruiterEmail(job: Job) {
+        val subject = "Following up: ${job.title}${job.company.takeIf { it.isNotBlank() }?.let { " at $it" }.orEmpty()}"
+        val body = """Hello,
+
+I recently applied for the ${job.title} role${job.company.takeIf { it.isNotBlank() }?.let { " at $it" }.orEmpty()} and wanted to express my continued interest. If you are the right person to contact, I would appreciate the opportunity to discuss the position.
+
+Job posting: ${job.url}
+
+Thank you,
+Troy Swanson"""
+        fun encode(value: String) = URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20")
+        val mailto = java.net.URI.create("mailto:?subject=${encode(subject)}&body=${encode(body)}")
+        try {
+            java.awt.Desktop.getDesktop().mail(mailto)
+        } catch (_: Exception) {
+            try { java.awt.Desktop.getDesktop().browse(mailto) }
+            catch (_: Exception) { }
+        }
+    }
 }
 
 @Composable
@@ -400,6 +429,8 @@ private fun JobCard(
 private fun AppliedListingCard(
     listing: AppliedListing,
     onOpenListing: () -> Unit,
+    onReachOutToRecruiter: () -> Unit,
+    onFindRecruiter: () -> Unit,
     onUnmarkApplied: () -> Unit
 ) {
     var showNotImplemented by remember { mutableStateOf(false) }
@@ -437,7 +468,8 @@ private fun AppliedListingCard(
             }
           }
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              OutlinedButton(onClick = { showNotImplemented = true }) { Text("Reach out to job recruiter") }
+              OutlinedButton(onClick = onReachOutToRecruiter) { Text("Reach out to recruiter") }
+              OutlinedButton(onClick = onFindRecruiter) { Text("Find recruiter") }
               OutlinedButton(onClick = { showNotImplemented = true }) { Text("1 week follow-up") }
           }
         }

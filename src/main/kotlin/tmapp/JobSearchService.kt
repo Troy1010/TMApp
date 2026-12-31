@@ -88,6 +88,14 @@ class JobSearchService {
         return prompt
     }
 
+    fun recruiterPrompt(job: Job): String = """
+        Find the recruiter or hiring manager responsible for this specific job listing. Search the employer's official site and publicly available professional profiles. Do not guess or present an unverified person as the contact. If you find a likely match, give their name, role, public profile or contact page, and explain the evidence linking them to this opening. Include source links and a confidence level. If no reliable match is available, say so and suggest the best official way to reach the hiring team.
+
+        Job title: ${job.title}
+        Company: ${job.company}
+        Job listing: ${job.url}
+    """.trimIndent()
+
     fun load(): SearchResults {
         val searches = listOf("Android developer", "Kotlin engineer", "Java developer", "C# .NET developer",
             "full stack developer", "application support engineer", "technical support engineer",
