@@ -56,6 +56,9 @@ private class BroadStatusTab : TaskTab {
     private var gmailMessage by mutableStateOf<String?>(null)
     private var emailScanComplete by mutableStateOf(false)
     private var emailResponses by mutableStateOf(emptyList<JobEmailResponse>())
+    private var savedReplyCount by mutableIntStateOf(
+        preferences.getInt(GMAIL_REPLY_COUNT_KEY, UNKNOWN_REPLY_COUNT)
+    )
     private var lastReplyCheckAt by mutableStateOf(
         preferences.getLong(LAST_REPLY_CHECK_KEY, 0L).takeIf { it > 0L }
     )
@@ -104,80 +107,109 @@ private class BroadStatusTab : TaskTab {
                 Text("Broad Status", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
                 TextButton(onClick = { refreshKey++ }) { Text("Refresh") }
             }
-            BroadStatusCard("Applied tasks") {
-                    when {
-                        loadError -> Text("Couldn't load the Applied task list.", color = MaterialTheme.colorScheme.error)
-                        appliedListings == null -> Text("Checking Applied tasks…", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        appliedListings.isNullOrEmpty() -> Text("No applied listings yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        dueNow.isNotEmpty() || overdue.isNotEmpty() -> {
-                            Text("${dueNow.size + overdue.size} task${if (dueNow.size + overdue.size == 1) "" else "s"} need attention")
-                            dueNow.forEach { AppliedReminderLine(it, "Due today", Color(0xFFFFD54F)) }
-                            overdue.forEach {
-                                val days = ChronoUnit.DAYS.between(it.dueEnd, today)
-                                AppliedReminderLine(it, "$days day${if (days == 1L) "" else "s"} overdue", Color(0xFFEF5350))
-                            }
-                        }
-                        upcoming.isNotEmpty() -> {
-                            val nextDate = upcoming.first().dueStart
-                            upcoming.filter { it.dueStart == nextDate }.forEach {
-                                val days = ChronoUnit.DAYS.between(today, it.dueStart)
-                                AppliedReminderLine(it, "In $days day${if (days == 1L) "" else "s"}", Color(0xFFB0B0B0))
-                            }
-                        }
-                        else -> Text("Nothing to do in Applied right now.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-            }
-
             BroadStatusCard("Gmail responses", verticalSpacing = 12.dp) {
-                    if (!gmailConnected) {
-                        Text(
-                            "Set up the Gmail API and a Desktop app OAuth client in Google Cloud. Put TMAPP_GMAIL_CLIENT_ID and TMAPP_GMAIL_CLIENT_SECRET in gmail-client-secret.env in the TMApp folder, then restart TMApp.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        DisableSelection { Button(
-                            enabled = !gmailBusy && gmail.hasClientId,
-                            onClick = {
-                                gmailBusy = true
-                                gmailMessage = "Waiting for Google sign-in…"
-                                scope.launch {
-                                    try {
-                                        withContext(Dispatchers.IO) { gmail.connect() }
-                                        gmailConnected = true
-                                        gmailMessage = "Gmail connected with read-only access."
-                                    } catch (e: Exception) {
-                                        gmailMessage = e.message ?: "Gmail connection failed."
-                                    } finally {
-                                        gmailBusy = false
-                                    }
+                val responseSummary = when {
+                    gmailBusy -> "Checking for responses…"
+                    savedReplyCount >= 0 -> responseCountLabel(savedReplyCount)
+                    savedReplyCount == FAILED_REPLY_CHECK -> "Couldn't check for responses."
+                    else -> "Waiting for the first automatic check."
+                }
+                val connectGmail: () -> Unit = {
+                    gmailBusy = true
+                    gmailMessage = "Waiting for Google sign-in…"
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { gmail.connect() }
+                            gmailConnected = true
+                            gmailMessage = "Gmail connected with read-only access."
+                        } catch (e: Exception) {
+                            gmailMessage = e.message ?: "Gmail connection failed."
+                        } finally {
+                            gmailBusy = false
+                        }
+                    }
+                }
+                val lastCheckText = lastReplyCheckAt?.let {
+                    java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault())
+                        .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy h:mm a"))
+                } ?: "Never"
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val controlsBesideText = maxWidth >= 820.dp
+                    if (controlsBesideText) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.Top) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(responseSummary, color = MaterialTheme.colorScheme.onSurface)
+                                if (!gmailConnected) {
+                                    Text(
+                                        "Set up the Gmail API and a Desktop app OAuth client in Google Cloud. Put TMAPP_GMAIL_CLIENT_ID and TMAPP_GMAIL_CLIENT_SECRET in gmail-client-secret.env in the TMApp folder, then restart TMApp.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                gmailMessage?.let {
+                                    Text(it, style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
-                        ) { Text(if (gmailBusy) "Connecting…" else "Connect Gmail") } }
+                            Spacer(Modifier.width(16.dp))
+                            Column(horizontalAlignment = androidx.compose.ui.Alignment.End,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (gmailConnected) {
+                                    LastReplyCheckLabel(lastCheckText)
+                                    DisableSelection { TextButton(onClick = {
+                                        gmail.disconnect()
+                                        gmailConnected = false
+                                        emailScanComplete = false
+                                        emailResponses = emptyList()
+                                        gmailMessage = "Gmail disconnected."
+                                    }, enabled = !gmailBusy) { Text("Disconnect") } }
+                                } else {
+                                    DisableSelection { Button(
+                                        enabled = !gmailBusy && gmail.hasClientId,
+                                        onClick = connectGmail
+                                    ) { Text(if (gmailBusy) "Connecting…" else "Connect Gmail") } }
+                                }
+                            }
+                        }
                     } else {
-                        val lastCheckText = lastReplyCheckAt?.let {
-                            java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault())
-                                .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy h:mm a"))
-                        } ?: "Never"
-                        Column(
-                            Modifier.fillMaxWidth(),
-                            horizontalAlignment = androidx.compose.ui.Alignment.End,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            LastReplyCheckLabel(lastCheckText)
-                            DisableSelection { TextButton(onClick = {
-                                gmail.disconnect()
-                                gmailConnected = false
-                                emailScanComplete = false
-                                emailResponses = emptyList()
-                                gmailMessage = "Gmail disconnected."
-                            }, enabled = !gmailBusy) { Text("Disconnect") } }
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(responseSummary, color = MaterialTheme.colorScheme.onSurface)
+                            if (!gmailConnected) {
+                                Text(
+                                    "Set up the Gmail API and a Desktop app OAuth client in Google Cloud. Put TMAPP_GMAIL_CLIENT_ID and TMAPP_GMAIL_CLIENT_SECRET in gmail-client-secret.env in the TMApp folder, then restart TMApp.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            gmailMessage?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                if (gmailConnected) {
+                                    Column(horizontalAlignment = androidx.compose.ui.Alignment.End,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        LastReplyCheckLabel(lastCheckText)
+                                        DisableSelection { TextButton(onClick = {
+                                            gmail.disconnect()
+                                            gmailConnected = false
+                                            emailScanComplete = false
+                                            emailResponses = emptyList()
+                                            gmailMessage = "Gmail disconnected."
+                                        }, enabled = !gmailBusy) { Text("Disconnect") } }
+                                    }
+                                } else {
+                                    DisableSelection { Button(
+                                        enabled = !gmailBusy && gmail.hasClientId,
+                                        onClick = connectGmail
+                                    ) { Text(if (gmailBusy) "Connecting…" else "Connect Gmail") } }
+                                }
+                            }
                         }
                     }
-                    gmailMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
                     if (emailScanComplete) {
-                        if (emailResponses.isEmpty()) {
-                            Text("No responses", color = MaterialTheme.colorScheme.onSurface)
-                        } else {
+                        if (emailResponses.isNotEmpty()) {
                             Text("Possible job-related replies · verify each match", style = MaterialTheme.typography.titleSmall)
                             emailResponses.forEach { response ->
                                 HorizontalDivider()
@@ -242,6 +274,30 @@ private class BroadStatusTab : TaskTab {
                     }
                 }
             }
+
+            BroadStatusCard("Applied tasks") {
+                when {
+                    loadError -> Text("Couldn't load the Applied task list.", color = MaterialTheme.colorScheme.error)
+                    appliedListings == null -> Text("Checking Applied tasks…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    appliedListings.isNullOrEmpty() -> Text("No applied listings yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    dueNow.isNotEmpty() || overdue.isNotEmpty() -> {
+                        Text("${dueNow.size + overdue.size} task${if (dueNow.size + overdue.size == 1) "" else "s"} need attention")
+                        dueNow.forEach { AppliedReminderLine(it, "Due today", Color(0xFFFFD54F)) }
+                        overdue.forEach {
+                            val days = ChronoUnit.DAYS.between(it.dueEnd, today)
+                            AppliedReminderLine(it, "$days day${if (days == 1L) "" else "s"} overdue", Color(0xFFEF5350))
+                        }
+                    }
+                    upcoming.isNotEmpty() -> {
+                        val nextDate = upcoming.first().dueStart
+                        upcoming.filter { it.dueStart == nextDate }.forEach {
+                            val days = ChronoUnit.DAYS.between(today, it.dueStart)
+                            AppliedReminderLine(it, "In $days day${if (days == 1L) "" else "s"}", Color(0xFFB0B0B0))
+                        }
+                    }
+                    else -> Text("Nothing to do in Applied right now.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         }
     }
 
@@ -251,7 +307,8 @@ private class BroadStatusTab : TaskTab {
             while (isActive) {
                 gmailConnected = gmail.isConnected
                 val now = System.currentTimeMillis()
-                if (gmailConnected && now - (lastReplyCheckAt ?: 0L) >= REPLY_CHECK_INTERVAL_MS) {
+                if (gmailConnected && (savedReplyCount == UNKNOWN_REPLY_COUNT ||
+                        now - (lastReplyCheckAt ?: 0L) >= REPLY_CHECK_INTERVAL_MS)) {
                     runReplyCheck()
                 }
                 if (now - (lastRoverCheckAt ?: 0L) >= REPLY_CHECK_INTERVAL_MS) {
@@ -275,9 +332,13 @@ private class BroadStatusTab : TaskTab {
             appliedListings = listings
             loadError = false
             emailResponses = withContext(Dispatchers.IO) { gmail.findReplies(listings) }
+            savedReplyCount = emailResponses.size
+            preferences.putInt(GMAIL_REPLY_COUNT_KEY, savedReplyCount)
             emailScanComplete = true
-            gmailMessage = "Automatic Gmail scan complete. Check the matches below."
+            gmailMessage = null
         } catch (e: Exception) {
+            savedReplyCount = FAILED_REPLY_CHECK
+            preferences.putInt(GMAIL_REPLY_COUNT_KEY, FAILED_REPLY_CHECK)
             gmailMessage = e.message ?: "Automatic Gmail scan failed."
         } finally {
             gmailBusy = false
@@ -304,11 +365,20 @@ private class BroadStatusTab : TaskTab {
 
     private companion object {
         const val LAST_REPLY_CHECK_KEY = "gmailLastReplyCheckAt"
+        const val GMAIL_REPLY_COUNT_KEY = "gmailLastReplyCount"
+        const val UNKNOWN_REPLY_COUNT = -2
+        const val FAILED_REPLY_CHECK = -1
         const val ROVER_UNREAD_COUNT_KEY = "roverUnreadNotificationCount"
         const val ROVER_LAST_CHECK_KEY = "roverLastNotificationCheckAt"
         const val REPLY_CHECK_INTERVAL_MS = 3 * 60 * 60 * 1000L
         const val SCHEDULER_RECHECK_MS = 15 * 1000L
     }
+}
+
+private fun responseCountLabel(count: Int): String = when (count) {
+    0 -> "No responses"
+    1 -> "1 response"
+    else -> "$count responses"
 }
 
 @Composable
