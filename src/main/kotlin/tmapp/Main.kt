@@ -43,33 +43,23 @@ private data class AppliedTaskReminder(
     val dueEnd: LocalDate
 )
 
-private class BroadStatusTab : TaskTab {
+internal class BroadStatusTab(private val notifications: BroadStatusNotifications) : TaskTab {
     override val title = "Broad Status"
+    private val initialNotifications = notifications.initialState
     private val service = JobSearchService()
-    private val gmail = GmailService()
-    private val rover = RoverAppService()
-    private val preferences = Preferences.userNodeForPackage(BroadStatusTab::class.java)
     private var appliedListings by mutableStateOf<List<AppliedListing>?>(null)
     private var loadError by mutableStateOf(false)
-    private var gmailConnected by mutableStateOf(gmail.isConnected)
+    private var gmailConnected by mutableStateOf(initialNotifications.gmailConnected)
     private var gmailBusy by mutableStateOf(false)
     private var gmailMessage by mutableStateOf<String?>(null)
-    private var emailScanComplete by mutableStateOf(false)
-    private var emailResponses by mutableStateOf(emptyList<JobEmailResponse>())
-    private var savedReplyCount by mutableIntStateOf(
-        preferences.getInt(GMAIL_REPLY_COUNT_KEY, UNKNOWN_REPLY_COUNT)
-    )
-    private var lastReplyCheckAt by mutableStateOf(
-        preferences.getLong(LAST_REPLY_CHECK_KEY, 0L).takeIf { it > 0L }
-    )
+    private var emailScanComplete by mutableStateOf(initialNotifications.emailScanComplete)
+    private var emailResponses by mutableStateOf(initialNotifications.emailResponses)
+    private var savedReplyCount by mutableIntStateOf(initialNotifications.savedReplyCount)
+    private var lastReplyCheckAt by mutableStateOf(initialNotifications.lastReplyCheckAt)
     private var roverBusy by mutableStateOf(false)
-    private var roverUnreadCount by mutableStateOf(
-        preferences.getInt(ROVER_UNREAD_COUNT_KEY, -1).takeIf { it >= 0 }
-    )
+    private var roverUnreadCount by mutableStateOf(initialNotifications.roverUnreadCount)
     private var roverCheckError by mutableStateOf<String?>(null)
-    private var lastRoverCheckAt by mutableStateOf(
-        preferences.getLong(ROVER_LAST_CHECK_KEY, 0L).takeIf { it > 0L }
-    )
+    private var lastRoverCheckAt by mutableStateOf(initialNotifications.lastRoverCheckAt)
 
     @Composable
     override fun Content() {
@@ -119,7 +109,7 @@ private class BroadStatusTab : TaskTab {
                     gmailMessage = "Waiting for Google sign-in…"
                     scope.launch {
                         try {
-                            withContext(Dispatchers.IO) { gmail.connect() }
+                            withContext(Dispatchers.IO) { notifications.connectGmail() }
                             gmailConnected = true
                             gmailMessage = "Gmail connected with read-only access."
                         } catch (e: Exception) {
@@ -156,16 +146,22 @@ private class BroadStatusTab : TaskTab {
                                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 if (gmailConnected) {
                                     LastReplyCheckLabel(lastCheckText)
-                                    DisableSelection { TextButton(onClick = {
-                                        gmail.disconnect()
-                                        gmailConnected = false
-                                        emailScanComplete = false
-                                        emailResponses = emptyList()
-                                        gmailMessage = "Gmail disconnected."
-                                    }, enabled = !gmailBusy) { Text("Disconnect") } }
+                                    initialNotifications.gmailConnectionLabel?.let {
+                                        Text(it, style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    if (initialNotifications.canDisconnectGmail) {
+                                        DisableSelection { TextButton(onClick = {
+                                            notifications.disconnectGmail()
+                                            gmailConnected = false
+                                            emailScanComplete = false
+                                            emailResponses = emptyList()
+                                            gmailMessage = "Gmail disconnected."
+                                        }, enabled = !gmailBusy) { Text("Disconnect") } }
+                                    }
                                 } else {
                                     DisableSelection { Button(
-                                        enabled = !gmailBusy && gmail.hasClientId,
+                                        enabled = !gmailBusy && initialNotifications.hasGmailClientId,
                                         onClick = connectGmail
                                     ) { Text(if (gmailBusy) "Connecting…" else "Connect Gmail") } }
                                 }
@@ -190,17 +186,23 @@ private class BroadStatusTab : TaskTab {
                                     Column(horizontalAlignment = androidx.compose.ui.Alignment.End,
                                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         LastReplyCheckLabel(lastCheckText)
-                                        DisableSelection { TextButton(onClick = {
-                                            gmail.disconnect()
-                                            gmailConnected = false
-                                            emailScanComplete = false
-                                            emailResponses = emptyList()
-                                            gmailMessage = "Gmail disconnected."
-                                        }, enabled = !gmailBusy) { Text("Disconnect") } }
+                                        initialNotifications.gmailConnectionLabel?.let {
+                                            Text(it, style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                        if (initialNotifications.canDisconnectGmail) {
+                                            DisableSelection { TextButton(onClick = {
+                                                notifications.disconnectGmail()
+                                                gmailConnected = false
+                                                emailScanComplete = false
+                                                emailResponses = emptyList()
+                                                gmailMessage = "Gmail disconnected."
+                                            }, enabled = !gmailBusy) { Text("Disconnect") } }
+                                        }
                                     }
                                 } else {
                                     DisableSelection { Button(
-                                        enabled = !gmailBusy && gmail.hasClientId,
+                                        enabled = !gmailBusy && initialNotifications.hasGmailClientId,
                                         onClick = connectGmail
                                     ) { Text(if (gmailBusy) "Connecting…" else "Connect Gmail") } }
                                 }
@@ -210,7 +212,7 @@ private class BroadStatusTab : TaskTab {
                 }
                     if (emailScanComplete) {
                         if (emailResponses.isNotEmpty()) {
-                            Text("Possible job-related replies · verify each match", style = MaterialTheme.typography.titleSmall)
+                            Text(initialNotifications.responseHeading, style = MaterialTheme.typography.titleSmall)
                             emailResponses.forEach { response ->
                                 HorizontalDivider()
                                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -221,13 +223,19 @@ private class BroadStatusTab : TaskTab {
                                         .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy h:mm a"))
                                     Text("$received · ${response.snippet}", style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    DisableSelection { TextButton(onClick = {
-                                        runCatching {
-                                            java.awt.Desktop.getDesktop().browse(
-                                                java.net.URI.create("https://mail.google.com/mail/u/0/#all/${response.threadId}")
-                                            )
-                                        }
-                                    }) { Text("Open in Gmail") } }
+                                    if (response.threadId.isBlank()) {
+                                        Text(initialNotifications.unlinkedMessageLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    } else {
+                                        DisableSelection { TextButton(onClick = {
+                                            runCatching {
+                                                java.awt.Desktop.getDesktop().browse(
+                                                    java.net.URI.create("https://mail.google.com/mail/u/0/#all/${response.threadId}")
+                                                )
+                                            }
+                                        }) { Text("Open in Gmail") } }
+                                    }
                                 }
                             }
                         }
@@ -308,7 +316,7 @@ private class BroadStatusTab : TaskTab {
                 runRoverCheck()
             }
             while (isActive) {
-                gmailConnected = gmail.isConnected
+                gmailConnected = notifications.gmailConnected
                 val now = System.currentTimeMillis()
                 if (gmailConnected && (savedReplyCount == UNKNOWN_REPLY_COUNT ||
                         now - (lastReplyCheckAt ?: 0L) >= REPLY_CHECK_INTERVAL_MS)) {
@@ -320,27 +328,25 @@ private class BroadStatusTab : TaskTab {
     }
 
     private suspend fun runReplyCheck() {
-        if (gmailBusy || !gmail.isConnected) return
+        if (gmailBusy || !notifications.gmailConnected) return
         gmailConnected = true
         gmailBusy = true
         val checkedAt = System.currentTimeMillis()
-        lastReplyCheckAt = checkedAt
-        preferences.putLong(LAST_REPLY_CHECK_KEY, checkedAt)
         gmailMessage = "Automatically checking Gmail for possible job replies…"
         try {
             val listings = withContext(Dispatchers.IO) { service.loadAppliedListings() }
             appliedListings = listings
             loadError = false
-            emailResponses = withContext(Dispatchers.IO) { gmail.findReplies(listings) }
+            emailResponses = withContext(Dispatchers.IO) { notifications.findReplies(listings) }
             savedReplyCount = emailResponses.size
-            preferences.putInt(GMAIL_REPLY_COUNT_KEY, savedReplyCount)
             emailScanComplete = true
             gmailMessage = null
         } catch (e: Exception) {
             savedReplyCount = FAILED_REPLY_CHECK
-            preferences.putInt(GMAIL_REPLY_COUNT_KEY, FAILED_REPLY_CHECK)
             gmailMessage = e.message ?: "Automatic Gmail scan failed."
         } finally {
+            lastReplyCheckAt = checkedAt
+            notifications.saveReplyCheck(checkedAt, savedReplyCount)
             gmailBusy = false
         }
     }
@@ -349,27 +355,21 @@ private class BroadStatusTab : TaskTab {
         if (roverBusy) return
         roverBusy = true
         roverCheckError = null
+        var unreadCount: Int? = null
         try {
-            val count = withContext(Dispatchers.IO) { rover.checkUnreadNotifications() }
-            roverUnreadCount = count
-            preferences.putInt(ROVER_UNREAD_COUNT_KEY, count)
+            unreadCount = withContext(Dispatchers.IO) { notifications.checkRoverNotifications() }
+            roverUnreadCount = unreadCount
         } catch (e: Exception) {
             roverCheckError = e.message ?: "Couldn't check Rover notifications."
         } finally {
             val checkedAt = System.currentTimeMillis()
             lastRoverCheckAt = checkedAt
-            preferences.putLong(ROVER_LAST_CHECK_KEY, checkedAt)
+            notifications.saveRoverCheck(checkedAt, unreadCount)
             roverBusy = false
         }
     }
 
     private companion object {
-        const val LAST_REPLY_CHECK_KEY = "gmailLastReplyCheckAt"
-        const val GMAIL_REPLY_COUNT_KEY = "gmailLastReplyCount"
-        const val UNKNOWN_REPLY_COUNT = -2
-        const val FAILED_REPLY_CHECK = -1
-        const val ROVER_UNREAD_COUNT_KEY = "roverUnreadNotificationCount"
-        const val ROVER_LAST_CHECK_KEY = "roverLastNotificationCheckAt"
         const val REPLY_CHECK_INTERVAL_MS = 3 * 60 * 60 * 1000L
         const val SCHEDULER_RECHECK_MS = 15 * 1000L
     }
@@ -440,8 +440,8 @@ private fun AppliedReminderLine(reminder: AppliedTaskReminder, timing: String, t
 }
 
 @Composable
-private fun Workspace() {
-    val broadStatusTab = remember { BroadStatusTab() }
+private fun Workspace(notifications: BroadStatusNotifications) {
+    val broadStatusTab = remember(notifications) { BroadStatusTab(notifications) }
     val tasks = remember { listOf(broadStatusTab, JobSearchTab()) }
     broadStatusTab.KeepReplyChecksRunning()
     val preferences = remember { Preferences.userNodeForPackage(TaskTab::class.java) }
@@ -471,17 +471,20 @@ private fun Workspace() {
     }
 }
 
-fun main() {
+fun main(args: Array<String>) {
+    val useSampleNotifications = args.any { it.equals("--fake-notifications", ignoreCase = true) }
+    val notifications = BroadStatusNotificationsFactory.create(useSampleNotifications)
+    val windowTitle = if (useSampleNotifications) "TMApp — Fake Notifications" else "TMApp"
     application {
         val appIcon = painterResource(Res.drawable.tmapp_app_icon)
         Window(
             onCloseRequest = ::exitApplication,
-            title = "TMApp",
+            title = windowTitle,
             icon = appIcon,
             state = rememberWindowState(width = 1000.dp, height = 740.dp)
         ) {
             LaunchedEffect(window) { DarkTitleBar.apply(window) }
-            BudgetValueTheme.Apply { Workspace() }
+            BudgetValueTheme.Apply { Workspace(notifications) }
         }
     }
 }

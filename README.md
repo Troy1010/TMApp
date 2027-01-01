@@ -6,6 +6,8 @@ A personal Kotlin/JVM desktop workspace with Material 3 task tabs, built with Co
 
 Double-click **Start TMApp.vbs** to open the existing build immediately. The first launch builds the app if the distribution is missing.
 
+Double-click **Start TMApp - DevEnv1.vbs** to preview Broad Status with two sample Gmail responses and three Rover notifications. This mode is labeled in the window title and does not access Gmail or launch Rover.
+
 After editing source code, close TMApp and double-click **Rebuild TMApp.vbs**. It runs Gradle and reports success or failure. The next launch uses the updated build. JDK 17 is required for rebuilding. The scripts use JAVA_HOME or the default Android Studio JDK location. Build output is saved to %TEMP%\TMApp-build.log.
 
 ## Job Search
