@@ -107,7 +107,6 @@ private class BroadStatusTab : TaskTab {
                             }
                         }
                         upcoming.isNotEmpty() -> {
-                            Text("Nothing due today. Coming up:", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             val nextDate = upcoming.first().dueStart
                             upcoming.filter { it.dueStart == nextDate }.forEach {
                                 val days = ChronoUnit.DAYS.between(today, it.dueStart)
