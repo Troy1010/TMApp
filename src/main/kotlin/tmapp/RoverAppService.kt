@@ -5,7 +5,7 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.TimeUnit
 
-/** Opens the installed Rover Chrome app and reads its accessible unread-notification count. */
+/** Opens the installed Rover Chrome app, reads its unread count, then closes the Rover window. */
 class RoverAppService {
     fun checkUnreadNotifications(): Int {
         check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {

@@ -1,5 +1,27 @@
 $ErrorActionPreference = 'Stop'
 
+function Close-RoverAppWindows {
+    if (-not ('TMAppWindowCloser' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class TMAppWindowCloser {
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool PostMessage(IntPtr hWnd, uint message, IntPtr wParam, IntPtr lParam);
+}
+'@
+    }
+
+    Get-Process chrome -ErrorAction SilentlyContinue |
+        Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like '*Rover*' } |
+        ForEach-Object {
+            [void][TMAppWindowCloser]::PostMessage($_.MainWindowHandle, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+        }
+}
+
+$unreadCount = $null
+$checkError = $null
+
 try {
     Add-Type -AssemblyName UIAutomationClient
     Add-Type -AssemblyName UIAutomationTypes
@@ -24,17 +46,28 @@ try {
             foreach ($button in $buttons) {
                 $match = $notificationPattern.Match($button.Current.Name)
                 if ($match.Success) {
-                    Write-Output "ROVER_UNREAD_COUNT=$($match.Groups[1].Value)"
-                    exit 0
+                    $unreadCount = [int]$match.Groups[1].Value
+                    break
                 }
             }
+            if ($null -ne $unreadCount) { break }
         }
+        if ($null -ne $unreadCount) { break }
         Start-Sleep -Milliseconds 500
     }
 
-    Write-Output 'ROVER_CHECK_ERROR=Rover opened, but its unread notification count was not available. Sign in to Rover and try again.'
-    exit 2
 } catch {
-    Write-Output 'ROVER_CHECK_ERROR=Windows could not read the Rover app notification indicator.'
-    exit 3
+    $checkError = 'Windows could not read the Rover app notification indicator.'
+} finally {
+    Close-RoverAppWindows
 }
+
+if ($null -ne $unreadCount) {
+    Write-Output "ROVER_UNREAD_COUNT=$unreadCount"
+    exit 0
+}
+if ($null -eq $checkError) {
+    $checkError = 'Rover opened, but its unread notification count was not available. Sign in to Rover and try again.'
+}
+Write-Output "ROVER_CHECK_ERROR=$checkError"
+exit 2
