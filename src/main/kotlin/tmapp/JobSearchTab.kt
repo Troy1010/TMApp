@@ -578,8 +578,8 @@ private fun JobCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    SelectionContainer {
-                        Column(Modifier.weight(1f)) {
+                    SelectionContainer(Modifier.weight(1f)) {
+                        Column(Modifier.fillMaxWidth()) {
                             Text(job.title, style = MaterialTheme.typography.titleLarge)
                             Text(job.company, style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -591,7 +591,9 @@ private fun JobCard(
 
                 if (actionsBesideText) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                        SelectionContainer { JobCardDetails(match, status, Modifier.weight(1f)) }
+                        SelectionContainer(Modifier.weight(1f)) {
+                            JobCardDetails(match, status, Modifier.fillMaxWidth())
+                        }
                         Spacer(Modifier.width(16.dp))
                         JobCardActions(job, Modifier.widthIn(max = 520.dp), onGenerateCoverLetter, onCheckStatus, onValidate, onValidateEvergreen, onMarkApplied, onIgnore)
                     }
