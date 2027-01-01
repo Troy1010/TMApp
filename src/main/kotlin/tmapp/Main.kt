@@ -22,6 +22,8 @@ import java.util.prefs.Preferences
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -43,17 +45,21 @@ private class BroadStatusTab : TaskTab {
     override val title = "Broad Status"
     private val service = JobSearchService()
     private val gmail = GmailService()
+    private val preferences = Preferences.userNodeForPackage(BroadStatusTab::class.java)
+    private var appliedListings by mutableStateOf<List<AppliedListing>?>(null)
+    private var loadError by mutableStateOf(false)
+    private var gmailConnected by mutableStateOf(gmail.isConnected)
+    private var gmailBusy by mutableStateOf(false)
+    private var gmailMessage by mutableStateOf<String?>(null)
+    private var emailScanComplete by mutableStateOf(false)
+    private var emailResponses by mutableStateOf(emptyList<JobEmailResponse>())
+    private var lastReplyCheckAt by mutableStateOf(
+        preferences.getLong(LAST_REPLY_CHECK_KEY, 0L).takeIf { it > 0L }
+    )
 
     @Composable
     override fun Content() {
-        var appliedListings by remember { mutableStateOf<List<AppliedListing>?>(null) }
-        var loadError by remember { mutableStateOf(false) }
         var refreshKey by remember { mutableIntStateOf(0) }
-        var gmailConnected by remember { mutableStateOf(gmail.isConnected) }
-        var gmailBusy by remember { mutableStateOf(false) }
-        var gmailMessage by remember { mutableStateOf<String?>(null) }
-        var emailScanComplete by remember { mutableStateOf(false) }
-        var emailResponses by remember { mutableStateOf(emptyList<JobEmailResponse>()) }
         val scope = rememberCoroutineScope()
         LaunchedEffect(refreshKey) {
             loadError = false
@@ -112,12 +118,12 @@ private class BroadStatusTab : TaskTab {
             }
 
             BroadStatusCard("Gmail responses", verticalSpacing = 12.dp) {
-                    Text(
-                        "TMApp scans for incoming messages that mention an applied job's company or title. Access is read-only; TMApp won't send, change, or delete email.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                     if (!gmailConnected) {
+                        Text(
+                            "TMApp scans for incoming messages that mention an applied job's company or title. Access is read-only; TMApp won't send, change, or delete email.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Text(
                             "Set up the Gmail API and a Desktop app OAuth client in Google Cloud. Put TMAPP_GMAIL_CLIENT_ID and TMAPP_GMAIL_CLIENT_SECRET in gmail-client-secret.env in the TMApp folder, then restart TMApp.",
                             style = MaterialTheme.typography.bodySmall,
@@ -142,35 +148,60 @@ private class BroadStatusTab : TaskTab {
                             }
                         ) { Text(if (gmailBusy) "Connecting…" else "Connect Gmail") }
                     } else {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                            Text("Connected · read-only", modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
-                            FilledTonalButton(
-                                enabled = !gmailBusy && appliedListings != null,
-                                onClick = {
-                                    gmailBusy = true
-                                    gmailMessage = "Scanning Gmail for possible job replies…"
-                                    scope.launch {
-                                        try {
-                                            emailResponses = withContext(Dispatchers.IO) {
-                                                gmail.findReplies(appliedListings.orEmpty())
-                                            }
-                                            emailScanComplete = true
-                                            gmailMessage = "Gmail scan complete. Check the matches below."
-                                        } catch (e: Exception) {
-                                            gmailMessage = e.message ?: "Gmail scan failed."
-                                        } finally {
-                                            gmailBusy = false
-                                        }
+                        val lastCheckText = lastReplyCheckAt?.let {
+                            java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault())
+                                .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy h:mm a"))
+                        } ?: "Never"
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            val detailsBesideControls = maxWidth >= 820.dp
+                            if (detailsBesideControls) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.Top) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            "TMApp scans for incoming messages that mention an applied job's company or title. Access is read-only; TMApp won't send, change, or delete email.",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text("Connected · read-only", style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Spacer(Modifier.width(16.dp))
+                                    Column(horizontalAlignment = androidx.compose.ui.Alignment.End,
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        LastReplyCheckLabel(lastCheckText)
+                                        TextButton(onClick = {
+                                            gmail.disconnect()
+                                            gmailConnected = false
+                                            emailScanComplete = false
+                                            emailResponses = emptyList()
+                                            gmailMessage = "Gmail disconnected."
+                                        }, enabled = !gmailBusy) { Text("Disconnect") }
                                     }
                                 }
-                            ) { Text(if (gmailBusy) "Scanning…" else "Check for replies") }
-                            TextButton(onClick = {
-                                gmail.disconnect()
-                                gmailConnected = false
-                                emailScanComplete = false
-                                emailResponses = emptyList()
-                                gmailMessage = "Gmail disconnected."
-                            }, enabled = !gmailBusy) { Text("Disconnect") }
+                            } else {
+                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        "TMApp scans for incoming messages that mention an applied job's company or title. Access is read-only; TMApp won't send, change, or delete email.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                        Text("Connected · read-only", modifier = Modifier.weight(1f),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        LastReplyCheckLabel(lastCheckText)
+                                    }
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                        TextButton(onClick = {
+                                            gmail.disconnect()
+                                            gmailConnected = false
+                                            emailScanComplete = false
+                                            emailResponses = emptyList()
+                                            gmailMessage = "Gmail disconnected."
+                                        }, enabled = !gmailBusy) { Text("Disconnect") }
+                                    }
+                                }
+                            }
                         }
                     }
                     gmailMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
@@ -203,6 +234,65 @@ private class BroadStatusTab : TaskTab {
             }
         }
     }
+
+    @Composable
+    fun KeepReplyChecksRunning() {
+        LaunchedEffect(this) {
+            while (isActive) {
+                gmailConnected = gmail.isConnected
+                if (!gmailConnected) {
+                    delay(SCHEDULER_RECHECK_MS)
+                    continue
+                }
+
+                val lastCheck = lastReplyCheckAt ?: 0L
+                val waitUntilDue = lastCheck + REPLY_CHECK_INTERVAL_MS - System.currentTimeMillis()
+                if (waitUntilDue > 0L) {
+                    delay(minOf(waitUntilDue, SCHEDULER_RECHECK_MS))
+                    continue
+                }
+
+                runReplyCheck()
+            }
+        }
+    }
+
+    private suspend fun runReplyCheck() {
+        if (gmailBusy || !gmail.isConnected) return
+        gmailConnected = true
+        gmailBusy = true
+        val checkedAt = System.currentTimeMillis()
+        lastReplyCheckAt = checkedAt
+        preferences.putLong(LAST_REPLY_CHECK_KEY, checkedAt)
+        gmailMessage = "Automatically checking Gmail for possible job replies…"
+        try {
+            val listings = withContext(Dispatchers.IO) { service.loadAppliedListings() }
+            appliedListings = listings
+            loadError = false
+            emailResponses = withContext(Dispatchers.IO) { gmail.findReplies(listings) }
+            emailScanComplete = true
+            gmailMessage = "Automatic Gmail scan complete. Check the matches below."
+        } catch (e: Exception) {
+            gmailMessage = e.message ?: "Automatic Gmail scan failed."
+        } finally {
+            gmailBusy = false
+        }
+    }
+
+    private companion object {
+        const val LAST_REPLY_CHECK_KEY = "gmailLastReplyCheckAt"
+        const val REPLY_CHECK_INTERVAL_MS = 3 * 60 * 60 * 1000L
+        const val SCHEDULER_RECHECK_MS = 15 * 1000L
+    }
+}
+
+@Composable
+private fun LastReplyCheckLabel(lastCheckText: String) {
+    Text(
+        "Last checked: $lastCheckText",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
 }
 
 @Composable
@@ -216,7 +306,9 @@ private fun AppliedReminderLine(reminder: AppliedTaskReminder, timing: String, t
 
 @Composable
 private fun Workspace() {
-    val tasks = remember { listOf(BroadStatusTab(), JobSearchTab()) }
+    val broadStatusTab = remember { BroadStatusTab() }
+    val tasks = remember { listOf(broadStatusTab, JobSearchTab()) }
+    broadStatusTab.KeepReplyChecksRunning()
     val preferences = remember { Preferences.userNodeForPackage(TaskTab::class.java) }
     val savedTitle = preferences.get("selectedTaskTab", tasks.first().title)
     val restoredIndex = tasks.indexOfFirst { it.title == savedTitle }.takeIf { it >= 0 } ?: 0
