@@ -16,6 +16,7 @@ dependencies {
     implementation("org.apache.poi:poi-ooxml:5.4.1")
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
+    implementation(compose.components.resources)
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.10.2")
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("net.java.dev.jna:jna:5.14.0")
@@ -26,6 +27,9 @@ kotlin {
     jvmToolchain(17)
 }
 
+compose.resources {
+    packageOfResClass = "tmapp.generated.resources"
+}
 application {
     mainClass.set("tmapp.MainKt")
 }

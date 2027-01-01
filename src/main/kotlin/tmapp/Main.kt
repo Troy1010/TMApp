@@ -14,6 +14,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import org.jetbrains.compose.resources.painterResource
+import tmapp.generated.resources.Res
+import tmapp.generated.resources.tmapp_app_icon
 import java.util.prefs.Preferences
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
@@ -265,9 +268,11 @@ private fun Workspace() {
 }
 
 fun main() = application {
+    val appIcon = painterResource(Res.drawable.tmapp_app_icon)
     Window(
         onCloseRequest = ::exitApplication,
         title = "TMApp",
+        icon = appIcon,
         state = rememberWindowState(width = 1000.dp, height = 740.dp)
     ) {
         LaunchedEffect(window) { DarkTitleBar.apply(window) }
