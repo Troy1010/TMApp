@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -577,10 +578,12 @@ private fun JobCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(job.title, style = MaterialTheme.typography.titleLarge)
-                        Text(job.company, style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    SelectionContainer {
+                        Column(Modifier.weight(1f)) {
+                            Text(job.title, style = MaterialTheme.typography.titleLarge)
+                            Text(job.company, style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                     Spacer(Modifier.width(12.dp))
                     DisableSelection { Button(onClick = { onApply(job.url) }) { Text("Link") } }
@@ -588,12 +591,12 @@ private fun JobCard(
 
                 if (actionsBesideText) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                        JobCardDetails(match, status, Modifier.weight(1f))
+                        SelectionContainer { JobCardDetails(match, status, Modifier.weight(1f)) }
                         Spacer(Modifier.width(16.dp))
                         JobCardActions(job, Modifier.widthIn(max = 520.dp), onGenerateCoverLetter, onCheckStatus, onValidate, onValidateEvergreen, onMarkApplied, onIgnore)
                     }
                 } else {
-                    JobCardDetails(match, status, Modifier.fillMaxWidth())
+                    SelectionContainer { JobCardDetails(match, status, Modifier.fillMaxWidth()) }
                     JobCardActions(job, Modifier.fillMaxWidth(), onGenerateCoverLetter, onCheckStatus, onValidate, onValidateEvergreen, onMarkApplied, onIgnore)
                 }
             }
@@ -701,27 +704,29 @@ private fun AppliedListingCard(
     ) {
         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(job.title, style = MaterialTheme.typography.titleLarge)
-                if (job.company.isNotBlank()) Text(job.company, style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("Applied $appliedDate · $relativeAppliedDate", style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                val details = listOf(job.arrangement, job.location, job.employment, job.salary)
-                    .filter { it.isNotBlank() && !it.equals("United States", true) }.joinToString(" · ")
-                if (details.isNotBlank()) Text(details, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            SelectionContainer {
+              Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                  Text(job.title, style = MaterialTheme.typography.titleLarge)
+                  if (job.company.isNotBlank()) Text(job.company, style = MaterialTheme.typography.bodyMedium,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  Text("Applied $appliedDate · $relativeAppliedDate", style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant)
+                  val details = listOf(job.arrangement, job.location, job.employment, job.salary)
+                      .filter { it.isNotBlank() && !it.equals("United States", true) }.joinToString(" · ")
+                  if (details.isNotBlank()) Text(details, style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant)
+              }
             }
             Spacer(Modifier.width(12.dp))
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 DisableSelection { Button(onClick = onOpenListing) { Text("Link") } }
-                TextButton(onClick = onUnmarkApplied) { Text("Unmark") }
+                DisableSelection { TextButton(onClick = onUnmarkApplied) { Text("Unmark") } }
             }
           }
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              OutlinedButton(onClick = onFindRecruiter) { Text("Find recruiter") }
-              OutlinedButton(onClick = onReachOutToRecruiter) { Text("Email recruiter") }
-              OutlinedButton(onClick = { showNotImplemented = true }) { Text("Follow-up") }
+              DisableSelection { OutlinedButton(onClick = onFindRecruiter) { Text("Find recruiter") } }
+              DisableSelection { OutlinedButton(onClick = onReachOutToRecruiter) { Text("Email recruiter") } }
+              DisableSelection { OutlinedButton(onClick = { showNotImplemented = true }) { Text("Follow-up") } }
           }
           OutlinedTextField(
               value = recruiterContactValue,
@@ -840,9 +845,13 @@ private fun AppliedTaskRow(
             } else {
                 Checkbox(checked = checked, onCheckedChange = { onCheckedChange() })
             }
-            Text(label, style = MaterialTheme.typography.bodyMedium)
-            Spacer(Modifier.width(8.dp))
-            TaskDueLabel(appliedDate, earliestDay, latestDay, checked, skipped)
+            SelectionContainer {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, style = MaterialTheme.typography.bodyMedium)
+                    Spacer(Modifier.width(8.dp))
+                    TaskDueLabel(appliedDate, earliestDay, latestDay, checked, skipped)
+                }
+            }
         }
         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
             DropdownMenuItem(
@@ -922,20 +931,22 @@ private fun IgnoredListingCard(
     ) {
         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(job.title, style = MaterialTheme.typography.titleLarge)
-                    if (job.company.isNotBlank()) Text(job.company, style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(ignoredWhen, style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    val details = listOf(job.arrangement, job.location, job.employment, job.salary)
-                        .filter { it.isNotBlank() && !it.equals("United States", true) }.joinToString(" · ")
-                    if (details.isNotBlank()) Text(details, style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    TextButton(onClick = onOpenListing, contentPadding = PaddingValues(0.dp)) { Text("Open listing") }
+                SelectionContainer {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(job.title, style = MaterialTheme.typography.titleLarge)
+                        if (job.company.isNotBlank()) Text(job.company, style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(ignoredWhen, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val details = listOf(job.arrangement, job.location, job.employment, job.salary)
+                            .filter { it.isNotBlank() && !it.equals("United States", true) }.joinToString(" · ")
+                        if (details.isNotBlank()) Text(details, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        DisableSelection { TextButton(onClick = onOpenListing, contentPadding = PaddingValues(0.dp)) { Text("Open listing") } }
+                    }
                 }
                 Spacer(Modifier.width(12.dp))
-                OutlinedButton(onClick = onUnignore, enabled = !unignoring) { Text("Unignore") }
+                DisableSelection { OutlinedButton(onClick = onUnignore, enabled = !unignoring) { Text("Unignore") } }
             }
             OutlinedTextField(
                 value = note,
@@ -946,7 +957,7 @@ private fun IgnoredListingCard(
                 maxLines = 4
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = { onSaveNote(note.trim()) }) { Text("Save note") }
+                DisableSelection { TextButton(onClick = { onSaveNote(note.trim()) }) { Text("Save note") } }
             }
         }
     }

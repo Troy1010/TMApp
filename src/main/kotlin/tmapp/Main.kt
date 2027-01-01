@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -129,7 +131,7 @@ private class BroadStatusTab : TaskTab {
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Button(
+                        DisableSelection { Button(
                             enabled = !gmailBusy && gmail.hasClientId,
                             onClick = {
                                 gmailBusy = true
@@ -146,7 +148,7 @@ private class BroadStatusTab : TaskTab {
                                     }
                                 }
                             }
-                        ) { Text(if (gmailBusy) "Connecting…" else "Connect Gmail") }
+                        ) { Text(if (gmailBusy) "Connecting…" else "Connect Gmail") } }
                     } else {
                         val lastCheckText = lastReplyCheckAt?.let {
                             java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault())
@@ -169,13 +171,13 @@ private class BroadStatusTab : TaskTab {
                                     Column(horizontalAlignment = androidx.compose.ui.Alignment.End,
                                         verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         LastReplyCheckLabel(lastCheckText)
-                                        TextButton(onClick = {
+                                        DisableSelection { TextButton(onClick = {
                                             gmail.disconnect()
                                             gmailConnected = false
                                             emailScanComplete = false
                                             emailResponses = emptyList()
                                             gmailMessage = "Gmail disconnected."
-                                        }, enabled = !gmailBusy) { Text("Disconnect") }
+                                        }, enabled = !gmailBusy) { Text("Disconnect") } }
                                     }
                                 }
                             } else {
@@ -192,13 +194,13 @@ private class BroadStatusTab : TaskTab {
                                         LastReplyCheckLabel(lastCheckText)
                                     }
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                        TextButton(onClick = {
+                                        DisableSelection { TextButton(onClick = {
                                             gmail.disconnect()
                                             gmailConnected = false
                                             emailScanComplete = false
                                             emailResponses = emptyList()
                                             gmailMessage = "Gmail disconnected."
-                                        }, enabled = !gmailBusy) { Text("Disconnect") }
+                                        }, enabled = !gmailBusy) { Text("Disconnect") } }
                                     }
                                 }
                             }
@@ -220,13 +222,13 @@ private class BroadStatusTab : TaskTab {
                                         .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy h:mm a"))
                                     Text("$received · ${response.snippet}", style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    TextButton(onClick = {
+                                    DisableSelection { TextButton(onClick = {
                                         runCatching {
                                             java.awt.Desktop.getDesktop().browse(
                                                 java.net.URI.create("https://mail.google.com/mail/u/0/#all/${response.threadId}")
                                             )
                                         }
-                                    }) { Text("Open in Gmail") }
+                                    }) { Text("Open in Gmail") } }
                                 }
                             }
                         }
@@ -363,11 +365,13 @@ private fun BroadStatusCard(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             modifier = Modifier.fillMaxWidth().padding(top = 20.dp)
         ) {
-            Column(
-                Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 32.dp, bottom = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(verticalSpacing),
-                content = content
-            )
+            SelectionContainer {
+                Column(
+                    Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 32.dp, bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(verticalSpacing),
+                    content = content
+                )
+            }
         }
         BroadStatusCardTitle(
             title,
