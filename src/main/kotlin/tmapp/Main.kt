@@ -304,15 +304,15 @@ private class BroadStatusTab : TaskTab {
     @Composable
     fun KeepReplyChecksRunning() {
         LaunchedEffect(this) {
+            if (System.currentTimeMillis() - (lastRoverCheckAt ?: 0L) >= REPLY_CHECK_INTERVAL_MS) {
+                runRoverCheck()
+            }
             while (isActive) {
                 gmailConnected = gmail.isConnected
                 val now = System.currentTimeMillis()
                 if (gmailConnected && (savedReplyCount == UNKNOWN_REPLY_COUNT ||
                         now - (lastReplyCheckAt ?: 0L) >= REPLY_CHECK_INTERVAL_MS)) {
                     runReplyCheck()
-                }
-                if (now - (lastRoverCheckAt ?: 0L) >= REPLY_CHECK_INTERVAL_MS) {
-                    runRoverCheck()
                 }
                 delay(SCHEDULER_RECHECK_MS)
             }
