@@ -122,11 +122,6 @@ private class BroadStatusTab : TaskTab {
             BroadStatusCard("Gmail responses", verticalSpacing = 12.dp) {
                     if (!gmailConnected) {
                         Text(
-                            "TMApp scans for incoming messages that mention an applied job's company or title. Access is read-only; TMApp won't send, change, or delete email.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
                             "Set up the Gmail API and a Desktop app OAuth client in Google Cloud. Put TMAPP_GMAIL_CLIENT_ID and TMAPP_GMAIL_CLIENT_SECRET in gmail-client-secret.env in the TMApp folder, then restart TMApp.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -154,56 +149,19 @@ private class BroadStatusTab : TaskTab {
                             java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault())
                                 .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy h:mm a"))
                         } ?: "Never"
-                        BoxWithConstraints(Modifier.fillMaxWidth()) {
-                            val detailsBesideControls = maxWidth >= 820.dp
-                            if (detailsBesideControls) {
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.Top) {
-                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text(
-                                            "TMApp scans for incoming messages that mention an applied job's company or title. Access is read-only; TMApp won't send, change, or delete email.",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Text("Connected · read-only", style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    Spacer(Modifier.width(16.dp))
-                                    Column(horizontalAlignment = androidx.compose.ui.Alignment.End,
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        LastReplyCheckLabel(lastCheckText)
-                                        DisableSelection { TextButton(onClick = {
-                                            gmail.disconnect()
-                                            gmailConnected = false
-                                            emailScanComplete = false
-                                            emailResponses = emptyList()
-                                            gmailMessage = "Gmail disconnected."
-                                        }, enabled = !gmailBusy) { Text("Disconnect") } }
-                                    }
-                                }
-                            } else {
-                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(
-                                        "TMApp scans for incoming messages that mention an applied job's company or title. Access is read-only; TMApp won't send, change, or delete email.",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                                        Text("Connected · read-only", modifier = Modifier.weight(1f),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        LastReplyCheckLabel(lastCheckText)
-                                    }
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                        DisableSelection { TextButton(onClick = {
-                                            gmail.disconnect()
-                                            gmailConnected = false
-                                            emailScanComplete = false
-                                            emailResponses = emptyList()
-                                            gmailMessage = "Gmail disconnected."
-                                        }, enabled = !gmailBusy) { Text("Disconnect") } }
-                                    }
-                                }
-                            }
+                        Column(
+                            Modifier.fillMaxWidth(),
+                            horizontalAlignment = androidx.compose.ui.Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            LastReplyCheckLabel(lastCheckText)
+                            DisableSelection { TextButton(onClick = {
+                                gmail.disconnect()
+                                gmailConnected = false
+                                emailScanComplete = false
+                                emailResponses = emptyList()
+                                gmailMessage = "Gmail disconnected."
+                            }, enabled = !gmailBusy) { Text("Disconnect") } }
                         }
                     }
                     gmailMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
