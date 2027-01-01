@@ -11,6 +11,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
@@ -87,13 +88,7 @@ private class BroadStatusTab : TaskTab {
                 Text("Broad Status", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
                 TextButton(onClick = { refreshKey++ }) { Text("Refresh") }
             }
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Applied tasks", style = MaterialTheme.typography.titleLarge)
+            BroadStatusCard("Applied tasks") {
                     when {
                         loadError -> Text("Couldn't load the Applied task list.", color = MaterialTheme.colorScheme.error)
                         appliedListings == null -> Text("Checking Applied tasks…", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -115,16 +110,9 @@ private class BroadStatusTab : TaskTab {
                         }
                         else -> Text("Nothing to do in Applied right now.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                }
             }
 
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Gmail responses", style = MaterialTheme.typography.titleLarge)
+            BroadStatusCard("Gmail responses", verticalSpacing = 12.dp) {
                     Text(
                         "TMApp scans for incoming messages that mention an applied job's company or title. Access is read-only; TMApp won't send, change, or delete email.",
                         style = MaterialTheme.typography.bodyMedium,
@@ -221,7 +209,6 @@ private class BroadStatusTab : TaskTab {
                             }
                         }
                     }
-                }
             }
         }
     }
@@ -276,5 +263,47 @@ fun main() = application {
     ) {
         LaunchedEffect(window) { DarkTitleBar.apply(window) }
         BudgetValueTheme.Apply { Workspace() }
+    }
+}
+
+@Composable
+private fun BroadStatusCard(
+    title: String,
+    verticalSpacing: androidx.compose.ui.unit.Dp = 8.dp,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Box(Modifier.fillMaxWidth().padding(top = 20.dp)) {
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            modifier = Modifier.fillMaxWidth().padding(top = 20.dp)
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 32.dp, bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(verticalSpacing),
+                content = content
+            )
+        }
+        BroadStatusCardTitle(
+            title,
+            Modifier.align(androidx.compose.ui.Alignment.TopStart).padding(start = 40.dp).offset(y = 6.dp)
+        )
+    }
+}
+
+@Composable
+private fun BroadStatusCardTitle(text: String, modifier: Modifier = Modifier) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.titleMedium.copy(fontSize = 13.sp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+        )
     }
 }
