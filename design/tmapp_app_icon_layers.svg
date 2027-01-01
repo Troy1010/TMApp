@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="1254" height="1254" viewBox="0 0 1254 1254">
+  <!-- Layer 1: purple quadrilateral; corner coordinates follow the requested 25% and 60% heights. -->
+  <g inkscape:groupmode="layer" inkscape:label="Layer 1 - Purple quadrilateral" id="layer-1-purple">
+    <path fill="#CC94F8" d="M0 941 L1254 502 L1254 1254 L0 1254 Z"/>
+  </g>
+  <!-- Layer 2: four widening, separated ribbons; each continues beyond the canvas edge. -->
+  <g inkscape:groupmode="layer" inkscape:label="Layer 2 - Four separated stripes" id="layer-2-stripes">
+    <path fill="#6BD5D5" d="M1254 1254 C1200 950 1120 250 930 -80 L740 -80 C940 220 1170 950 1254 1254 Z"/>
+    <path fill="#FC0201" d="M1254 1254 C1130 980 700 230 360 -80 L40 -80 C400 300 1090 1020 1254 1254 Z"/>
+    <path fill="#FDFA01" d="M1254 1254 C1060 1060 190 650 -80 120 L-80 500 C220 940 1030 1110 1254 1254 Z"/>
+    <path fill="#B7ECA2" d="M1254 1254 C1000 1170 240 1160 -80 890 L-80 1180 C230 1290 960 1220 1254 1254 Z"/>
+  </g>
+</svg>
