@@ -12,6 +12,8 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.time.Duration
@@ -42,7 +44,26 @@ class GmailService {
     @Volatile private var accessToken: String? = null
     @Volatile private var accessTokenExpiresAt = 0L
 
-    val savedClientId: String get() = preferences.get(CLIENT_ID_KEY, "")
+    private val gmailSettings = readGmailSettings()
+    private val clientIdFromFile: String? = gmailSettings[GMAIL_CLIENT_ID_KEY]?.trim()?.takeIf { it.isNotEmpty() }
+    val hasClientId: Boolean get() = clientIdFromFile != null
+    private val clientSecret: String? = gmailSettings[GMAIL_CLIENT_SECRET_KEY]?.trim()?.takeIf { it.isNotEmpty() }
+
+    private fun readGmailSettings(): Map<String, String> = runCatching {
+        val envFile = Path.of(System.getProperty("user.dir"), GMAIL_ENV_FILE)
+        Files.readAllLines(envFile, StandardCharsets.UTF_8).mapNotNull { rawLine ->
+            val line = rawLine.trim()
+            val separator = line.indexOf('=')
+            if (line.isEmpty() || line.startsWith("#") || separator <= 0) null
+            else {
+                val key = line.substring(0, separator).trim()
+                val value = line.substring(separator + 1).trim()
+                    .removeSurrounding("\"")
+                    .removeSurrounding("'")
+                key to value
+            }
+        }.toMap()
+    }.getOrDefault(emptyMap())
     val isConnected: Boolean get() = !preferences.get(REFRESH_TOKEN_KEY, null).isNullOrBlank()
 
     fun disconnect() {
@@ -51,7 +72,9 @@ class GmailService {
         accessTokenExpiresAt = 0L
     }
 
-    fun connect(clientId: String) {
+    fun connect() {
+        val clientId = clientIdFromFile
+            ?: error("Add TMAPP_GMAIL_CLIENT_ID to gmail-client-secret.env, then restart TMApp.")
         require(clientId.trim().endsWith(".apps.googleusercontent.com")) {
             "Enter a Google Desktop app OAuth client ID."
         }
@@ -95,17 +118,18 @@ class GmailService {
             val authorizationUri = URI.create("https://accounts.google.com/o/oauth2/v2/auth?${formEncode(params)}")
             Desktop.getDesktop().browse(authorizationUri)
             val code = codeResult.get(5, TimeUnit.MINUTES)
-            val tokenResponse = postForm(TOKEN_ENDPOINT, mapOf(
+            val tokenParams = mutableMapOf(
                 "client_id" to clientId.trim(),
                 "code" to code,
                 "code_verifier" to verifier,
                 "redirect_uri" to redirectUri,
                 "grant_type" to "authorization_code"
-            ))
+            )
+            clientSecret?.let { tokenParams["client_secret"] = it }
+            val tokenResponse = postForm(TOKEN_ENDPOINT, tokenParams)
             val root = JsonParser.parseString(tokenResponse).asJsonObject
             val refresh = root.get("refresh_token")?.takeUnless { it.isJsonNull }?.asString
                 ?: error("Google didn't return a refresh token. Try connecting again and accept read-only access.")
-            preferences.put(CLIENT_ID_KEY, clientId.trim())
             preferences.put(REFRESH_TOKEN_KEY, refresh)
             saveAccessToken(root)
         } finally {
@@ -183,11 +207,13 @@ class GmailService {
         val cached = accessToken
         if (!cached.isNullOrBlank() && System.currentTimeMillis() < accessTokenExpiresAt - 60_000) return cached
         val refresh = preferences.get(REFRESH_TOKEN_KEY, null) ?: error("Gmail is not connected.")
-        val body = postForm(TOKEN_ENDPOINT, mapOf(
-            "client_id" to savedClientId,
+        val refreshParams = mutableMapOf(
+            "client_id" to (clientIdFromFile ?: error("Add TMAPP_GMAIL_CLIENT_ID to gmail-client-secret.env, then restart TMApp.")),
             "refresh_token" to refresh,
             "grant_type" to "refresh_token"
-        ))
+        )
+        clientSecret?.let { refreshParams["client_secret"] = it }
+        val body = postForm(TOKEN_ENDPOINT, refreshParams)
         saveAccessToken(JsonParser.parseString(body).asJsonObject)
         return accessToken ?: error("Google didn't return an access token.")
     }
@@ -226,7 +252,9 @@ class GmailService {
     private fun encode(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8)
 
     companion object {
-        private const val CLIENT_ID_KEY = "gmailOAuthClientId"
+        private const val GMAIL_CLIENT_ID_KEY = "TMAPP_GMAIL_CLIENT_ID"
+        private const val GMAIL_CLIENT_SECRET_KEY = "TMAPP_GMAIL_CLIENT_SECRET"
+        private const val GMAIL_ENV_FILE = "gmail-client-secret.env"
         private const val REFRESH_TOKEN_KEY = "gmailRefreshToken"
         private const val GMAIL_READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
         private const val TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"

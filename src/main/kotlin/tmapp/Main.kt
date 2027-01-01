@@ -49,7 +49,6 @@ private class BroadStatusTab : TaskTab {
         var appliedListings by remember { mutableStateOf<List<AppliedListing>?>(null) }
         var loadError by remember { mutableStateOf(false) }
         var refreshKey by remember { mutableIntStateOf(0) }
-        var gmailClientId by remember { mutableStateOf(gmail.savedClientId) }
         var gmailConnected by remember { mutableStateOf(gmail.isConnected) }
         var gmailBusy by remember { mutableStateOf(false) }
         var gmailMessage by remember { mutableStateOf<String?>(null) }
@@ -119,27 +118,19 @@ private class BroadStatusTab : TaskTab {
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (!gmailConnected) {
-                        OutlinedTextField(
-                            value = gmailClientId,
-                            onValueChange = { gmailClientId = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("Google OAuth Desktop app client ID") },
-                            singleLine = true,
-                            enabled = !gmailBusy
-                        )
                         Text(
-                            "Set up the Gmail API and a Desktop app OAuth client in Google Cloud, then paste its client ID here. Google sign-in opens in your browser.",
+                            "Set up the Gmail API and a Desktop app OAuth client in Google Cloud. Put TMAPP_GMAIL_CLIENT_ID and TMAPP_GMAIL_CLIENT_SECRET in gmail-client-secret.env in the TMApp folder, then restart TMApp.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Button(
-                            enabled = !gmailBusy && gmailClientId.isNotBlank(),
+                            enabled = !gmailBusy && gmail.hasClientId,
                             onClick = {
                                 gmailBusy = true
                                 gmailMessage = "Waiting for Google sign-in…"
                                 scope.launch {
                                     try {
-                                        withContext(Dispatchers.IO) { gmail.connect(gmailClientId.trim()) }
+                                        withContext(Dispatchers.IO) { gmail.connect() }
                                         gmailConnected = true
                                         gmailMessage = "Gmail connected with read-only access."
                                     } catch (e: Exception) {
@@ -253,16 +244,18 @@ private fun Workspace() {
     }
 }
 
-fun main() = application {
-    val appIcon = painterResource(Res.drawable.tmapp_app_icon)
-    Window(
-        onCloseRequest = ::exitApplication,
-        title = "TMApp",
-        icon = appIcon,
-        state = rememberWindowState(width = 1000.dp, height = 740.dp)
-    ) {
-        LaunchedEffect(window) { DarkTitleBar.apply(window) }
-        BudgetValueTheme.Apply { Workspace() }
+fun main() {
+    application {
+        val appIcon = painterResource(Res.drawable.tmapp_app_icon)
+        Window(
+            onCloseRequest = ::exitApplication,
+            title = "TMApp",
+            icon = appIcon,
+            state = rememberWindowState(width = 1000.dp, height = 740.dp)
+        ) {
+            LaunchedEffect(window) { DarkTitleBar.apply(window) }
+            BudgetValueTheme.Apply { Workspace() }
+        }
     }
 }
 
