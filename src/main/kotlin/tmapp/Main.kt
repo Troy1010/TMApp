@@ -47,6 +47,7 @@ private class BroadStatusTab : TaskTab {
     override val title = "Broad Status"
     private val service = JobSearchService()
     private val gmail = GmailService()
+    private val rover = RoverAppService()
     private val preferences = Preferences.userNodeForPackage(BroadStatusTab::class.java)
     private var appliedListings by mutableStateOf<List<AppliedListing>?>(null)
     private var loadError by mutableStateOf(false)
@@ -57,6 +58,14 @@ private class BroadStatusTab : TaskTab {
     private var emailResponses by mutableStateOf(emptyList<JobEmailResponse>())
     private var lastReplyCheckAt by mutableStateOf(
         preferences.getLong(LAST_REPLY_CHECK_KEY, 0L).takeIf { it > 0L }
+    )
+    private var roverBusy by mutableStateOf(false)
+    private var roverUnreadCount by mutableStateOf(
+        preferences.getInt(ROVER_UNREAD_COUNT_KEY, -1).takeIf { it >= 0 }
+    )
+    private var roverCheckError by mutableStateOf<String?>(null)
+    private var lastRoverCheckAt by mutableStateOf(
+        preferences.getLong(ROVER_LAST_CHECK_KEY, 0L).takeIf { it > 0L }
     )
 
     @Composable
@@ -167,7 +176,7 @@ private class BroadStatusTab : TaskTab {
                     gmailMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     if (emailScanComplete) {
                         if (emailResponses.isEmpty()) {
-                            Text("No possible replies matching your applied jobs were found.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("No responses", color = MaterialTheme.colorScheme.onSurface)
                         } else {
                             Text("Possible job-related replies · verify each match", style = MaterialTheme.typography.titleSmall)
                             emailResponses.forEach { response ->
@@ -192,6 +201,47 @@ private class BroadStatusTab : TaskTab {
                         }
                     }
             }
+
+            BroadStatusCard("Rover notifications") {
+                val roverCheckedText = lastRoverCheckAt?.let { checkedAt ->
+                    java.time.Instant.ofEpochMilli(checkedAt)
+                        .atZone(java.time.ZoneId.systemDefault())
+                        .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy h:mm a"))
+                } ?: "Never"
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val controlsBesideText = maxWidth >= 820.dp
+                    if (controlsBesideText) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.Top) {
+                            RoverNotificationSummary(
+                                isBusy = roverBusy,
+                                error = roverCheckError,
+                                unreadCount = roverUnreadCount,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(16.dp))
+                            RoverNotificationControls(
+                                checkedText = roverCheckedText,
+                                isBusy = roverBusy,
+                                onCheck = { scope.launch { runRoverCheck() } }
+                            )
+                        }
+                    } else {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            RoverNotificationSummary(
+                                isBusy = roverBusy,
+                                error = roverCheckError,
+                                unreadCount = roverUnreadCount,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            RoverNotificationControls(
+                                checkedText = roverCheckedText,
+                                isBusy = roverBusy,
+                                onCheck = { scope.launch { runRoverCheck() } }
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -200,19 +250,14 @@ private class BroadStatusTab : TaskTab {
         LaunchedEffect(this) {
             while (isActive) {
                 gmailConnected = gmail.isConnected
-                if (!gmailConnected) {
-                    delay(SCHEDULER_RECHECK_MS)
-                    continue
+                val now = System.currentTimeMillis()
+                if (gmailConnected && now - (lastReplyCheckAt ?: 0L) >= REPLY_CHECK_INTERVAL_MS) {
+                    runReplyCheck()
                 }
-
-                val lastCheck = lastReplyCheckAt ?: 0L
-                val waitUntilDue = lastCheck + REPLY_CHECK_INTERVAL_MS - System.currentTimeMillis()
-                if (waitUntilDue > 0L) {
-                    delay(minOf(waitUntilDue, SCHEDULER_RECHECK_MS))
-                    continue
+                if (now - (lastRoverCheckAt ?: 0L) >= REPLY_CHECK_INTERVAL_MS) {
+                    runRoverCheck()
                 }
-
-                runReplyCheck()
+                delay(SCHEDULER_RECHECK_MS)
             }
         }
     }
@@ -239,10 +284,70 @@ private class BroadStatusTab : TaskTab {
         }
     }
 
+    private suspend fun runRoverCheck() {
+        if (roverBusy) return
+        roverBusy = true
+        roverCheckError = null
+        try {
+            val count = withContext(Dispatchers.IO) { rover.checkUnreadNotifications() }
+            roverUnreadCount = count
+            preferences.putInt(ROVER_UNREAD_COUNT_KEY, count)
+        } catch (e: Exception) {
+            roverCheckError = e.message ?: "Couldn't check Rover notifications."
+        } finally {
+            val checkedAt = System.currentTimeMillis()
+            lastRoverCheckAt = checkedAt
+            preferences.putLong(ROVER_LAST_CHECK_KEY, checkedAt)
+            roverBusy = false
+        }
+    }
+
     private companion object {
         const val LAST_REPLY_CHECK_KEY = "gmailLastReplyCheckAt"
+        const val ROVER_UNREAD_COUNT_KEY = "roverUnreadNotificationCount"
+        const val ROVER_LAST_CHECK_KEY = "roverLastNotificationCheckAt"
         const val REPLY_CHECK_INTERVAL_MS = 3 * 60 * 60 * 1000L
         const val SCHEDULER_RECHECK_MS = 15 * 1000L
+    }
+}
+
+@Composable
+private fun RoverNotificationSummary(
+    isBusy: Boolean,
+    error: String?,
+    unreadCount: Int?,
+    modifier: Modifier
+) {
+    val summary = when {
+        isBusy -> "Checking Rover notifications…"
+        error != null -> error
+        unreadCount == null -> "Rover notifications haven't been checked yet."
+        unreadCount == 0 -> "No notifications"
+        else -> "$unreadCount unread Rover notification${if (unreadCount == 1) "" else "s"}."
+    }
+    Text(
+        summary,
+        modifier = modifier,
+        color = if (error == null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}
+
+@Composable
+private fun RoverNotificationControls(
+    checkedText: String,
+    isBusy: Boolean,
+    onCheck: () -> Unit
+) {
+    Column(
+        horizontalAlignment = androidx.compose.ui.Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        LastReplyCheckLabel(checkedText)
+        DisableSelection {
+            FilledTonalButton(onClick = onCheck, enabled = !isBusy) {
+                Text(if (isBusy) "Checking…" else "Check Rover")
+            }
+        }
     }
 }
 
