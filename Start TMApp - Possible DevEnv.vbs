@@ -5,7 +5,7 @@ Set fs = CreateObject("Scripting.FileSystemObject")
 q = Chr(34)
 root = fs.GetParentFolderName(WScript.ScriptFullName)
 shell.CurrentDirectory = root
-envValue = "0"
+envValue = "Normal"
 envFile = root & "\settings.devenv.txt"
 If fs.FileExists(envFile) Then
     Set envReader = fs.OpenTextFile(envFile, 1, False)
@@ -13,12 +13,12 @@ If fs.FileExists(envFile) Then
     envReader.Close
 Else
     Set envReader = fs.CreateTextFile(envFile, True)
-    envReader.Write "0"
+    envReader.Write "Normal"
     envReader.Close
 End If
 envArgument = ""
-If envValue = "1" Then envArgument = " --dev-env-1"
-If envValue = "2" Then envArgument = " --dev-env-2"
+If envValue = "DevEnv1" Then envArgument = " --dev-env-1"
+If envValue = "DevEnv2" Then envArgument = " --dev-env-2"
 javaHome = shell.ExpandEnvironmentStrings("%JAVA_HOME%")
 If Not fs.FileExists(javaHome & "\bin\javac.exe") Then
     javaHome = "C:\Program Files\Android\Android Studio\jbr"
