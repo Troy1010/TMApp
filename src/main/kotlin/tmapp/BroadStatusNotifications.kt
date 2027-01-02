@@ -33,8 +33,8 @@ internal interface BroadStatusNotifications {
 internal object BroadStatusNotificationsFactory {
     fun create(devEnvironment: DevEnvironment): BroadStatusNotifications = when (devEnvironment) {
         DevEnvironment.NORMAL -> LiveBroadStatusNotifications()
-        DevEnvironment.DEV_ENV_1 -> SampleBroadStatusNotifications(useRealRoverCheck = false)
-        DevEnvironment.DEV_ENV_2 -> SampleBroadStatusNotifications(useRealRoverCheck = true)
+        DevEnvironment.DEV_ENV_1 -> FakeBroadStatusNotifications(useRealRoverCheck = false)
+        DevEnvironment.DEV_ENV_2 -> FakeBroadStatusNotifications(useRealRoverCheck = true)
     }
 }
 
@@ -77,10 +77,10 @@ private class LiveBroadStatusNotifications : BroadStatusNotifications {
     }
 }
 
-private class SampleBroadStatusNotifications(
+private class FakeBroadStatusNotifications(
     private val useRealRoverCheck: Boolean
 ) : BroadStatusNotifications {
-    private val sampleTime = System.currentTimeMillis()
+    private val fakeTime = System.currentTimeMillis()
     private val rover = if (useRealRoverCheck) RoverAppService() else null
     override val gmailConnected = true
     override val initialState = BroadStatusNotificationState(
@@ -88,21 +88,21 @@ private class SampleBroadStatusNotifications(
         hasGmailClientId = false,
         canDisconnectGmail = false,
         gmailConnectionLabel = "Fake data mode",
-        responseHeading = "Sample responses",
-        unlinkedMessageLabel = "Sample message · no email opened",
+        responseHeading = "Fake responses",
+        unlinkedMessageLabel = "Fake message · no email opened",
         emailScanComplete = true,
-        emailResponses = sampleResponses(sampleTime),
+        emailResponses = fakeResponses(fakeTime),
         savedReplyCount = 2,
-        lastReplyCheckAt = sampleTime,
+        lastReplyCheckAt = fakeTime,
         roverUnreadCount = if (useRealRoverCheck) null else 3,
-        // Keep the sample timestamp stale so startup exercises the automatic Rover check path.
-        lastRoverCheckAt = sampleTime - ROVER_CHECK_INTERVAL_MS - 1L
+        // Keep the fake timestamp stale so startup exercises the automatic Rover check path.
+        lastRoverCheckAt = fakeTime - ROVER_CHECK_INTERVAL_MS - 1L
     )
 
     override suspend fun connectGmail() = Unit
     override fun disconnectGmail() = Unit
     override fun findReplies(appliedListings: List<AppliedListing>): List<JobEmailResponse> {
-        return sampleResponses(System.currentTimeMillis())
+        return fakeResponses(System.currentTimeMillis())
     }
 
     override suspend fun checkRoverNotifications(): Int {
@@ -114,7 +114,7 @@ private class SampleBroadStatusNotifications(
     override fun saveReplyCheck(checkedAt: Long, responseCount: Int) = Unit
     override fun saveRoverCheck(checkedAt: Long, unreadCount: Int?) = Unit
 
-    private fun sampleResponses(now: Long): List<JobEmailResponse> {
+    private fun fakeResponses(now: Long): List<JobEmailResponse> {
         val firstJob = Job(
             title = "Android Developer",
             company = "Demo Mobility",
@@ -124,18 +124,18 @@ private class SampleBroadStatusNotifications(
             arrangement = "Remote",
             employment = "Full Time",
             salary = "\$100,000–\$120,000/yr",
-            description = "Sample listing for fake notification mode."
+            description = "Fake listing for fake notification mode."
         )
         val secondJob = Job(
             title = "Kotlin Software Engineer",
-            company = "Sample Systems",
+            company = "Fake Systems",
             location = "Remote",
             url = "https://example.test/jobs/kotlin-engineer",
             source = "Demo",
             arrangement = "Remote",
             employment = "Full Time",
             salary = "\$95,000–\$115,000/yr",
-            description = "Sample listing for fake notification mode."
+            description = "Fake listing for fake notification mode."
         )
         return listOf(
             JobEmailResponse(
@@ -151,7 +151,7 @@ private class SampleBroadStatusNotifications(
                 messageId = "demo-message-2",
                 threadId = "",
                 job = secondJob,
-                sender = "careers@sample-systems.example.test",
+                sender = "careers@fake-systems.example.test",
                 subject = "Next steps for your Kotlin Engineer application",
                 receivedAt = now - 2 * 60 * 60 * 1000L,
                 snippet = "We would like to schedule an introductory conversation."
