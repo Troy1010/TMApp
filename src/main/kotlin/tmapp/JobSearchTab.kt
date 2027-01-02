@@ -69,13 +69,15 @@ import org.cef.browser.CefBrowser
 import org.cef.handler.CefLoadHandlerAdapter
 import me.friwi.jcefmaven.CefAppBuilder
 import me.friwi.jcefmaven.MavenCefAppHandlerAdapter
+import javax.inject.Inject
 
 private data class JobStatusNotice(val message: String)
 
-class JobSearchTab : TaskTab {
+class JobSearchTab @Inject constructor(
+    private val service: JobSearchService
+) : TaskTab {
     override val title = "Job Search"
     private val preferences = Preferences.userNodeForPackage(JobSearchTab::class.java)
-    private val service = JobSearchService()
     private var results by mutableStateOf<SearchResults?>(null)
     private var loading by mutableStateOf(false)
     private var error by mutableStateOf<String?>(null)

@@ -28,6 +28,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import javax.inject.Inject
 
 /** Register additional task tabs here as the workspace grows. */
 interface TaskTab {
@@ -43,10 +44,12 @@ private data class AppliedTaskReminder(
     val dueEnd: LocalDate
 )
 
-internal class BroadStatusTab(private val notifications: BroadStatusNotifications) : TaskTab {
+internal class BroadStatusTab @Inject constructor(
+    private val notifications: BroadStatusNotifications,
+    private val service: JobSearchService
+) : TaskTab {
     override val title = "Broad Status"
     private val initialNotifications = notifications.initialState
-    private val service = JobSearchService()
     private var appliedListings by mutableStateOf<List<AppliedListing>?>(null)
     private var loadError by mutableStateOf(false)
     private var gmailConnected by mutableStateOf(initialNotifications.gmailConnected)
@@ -448,9 +451,10 @@ private fun AppliedReminderLine(reminder: AppliedTaskReminder, timing: String, t
 }
 
 @Composable
-private fun Workspace(notifications: BroadStatusNotifications) {
-    val broadStatusTab = remember(notifications) { BroadStatusTab(notifications) }
-    val tasks = remember { listOf(broadStatusTab, JobSearchTab()) }
+private fun Workspace(component: ApplicationComponent) {
+    val broadStatusTab = remember(component) { component.broadStatusTab() }
+    val jobSearchTab = remember(component) { component.jobSearchTab() }
+    val tasks = remember(broadStatusTab, jobSearchTab) { listOf(broadStatusTab, jobSearchTab) }
     broadStatusTab.KeepReplyChecksRunning()
     val preferences = remember { Preferences.userNodeForPackage(TaskTab::class.java) }
     val savedTitle = preferences.get("selectedTaskTab", tasks.first().title)
@@ -485,7 +489,7 @@ fun main(args: Array<String>) {
         args.any { it.equals("--dev-env-1", ignoreCase = true) || it.equals("--fake-notifications", ignoreCase = true) } -> DevEnvironment.DEV_ENV_1
         else -> DevEnvironment.NORMAL
     }
-    val notifications = BroadStatusNotificationsFactory.create(devEnvironment)
+    val component = DaggerApplicationComponent.factory().create(devEnvironment)
     val windowTitle = when (devEnvironment) {
         DevEnvironment.NORMAL -> "TMApp"
         DevEnvironment.DEV_ENV_1 -> "TMApp — DevEnv1"
@@ -500,7 +504,7 @@ fun main(args: Array<String>) {
             state = rememberWindowState(width = 1000.dp, height = 740.dp)
         ) {
             LaunchedEffect(window) { DarkTitleBar.apply(window) }
-            BudgetValueTheme.Apply { Workspace(notifications) }
+            BudgetValueTheme.Apply { Workspace(component) }
         }
     }
 }

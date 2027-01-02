@@ -1,7 +1,7 @@
 package tmapp
 
 import tmapp.environment.*
-import java.util.prefs.Preferences
+import javax.inject.Inject
 
 internal data class BroadStatusNotificationState(
     val gmailConnected: Boolean,
@@ -26,34 +26,9 @@ internal interface BroadStatusNotifications {
     fun saveRoverCheck(checkedAt: Long, unreadCount: Int?)
 }
 
-internal object BroadStatusNotificationsFactory {
-    fun create(devEnvironment: DevEnvironment): BroadStatusNotifications = when (devEnvironment) {
-        DevEnvironment.NORMAL -> BroadStatusNotificationService(
-            gmail = GmailService(),
-            preferences = PreferencesWrapperImpl(Preferences.userNodeForPackage(BroadStatusTab::class.java)),
-            rover = RoverAppService()
-        )
-
-        DevEnvironment.DEV_ENV_1 -> createFake(useRealRoverCheck = false)
-        DevEnvironment.DEV_ENV_2 -> createFake(useRealRoverCheck = true)
-    }
-
-    private fun createFake(useRealRoverCheck: Boolean): BroadStatusNotifications {
-        val preferences = FakePreferencesWrapper(useRealRoverCheck)
-        val rover = if (useRealRoverCheck) RoverAppService() else FakeRoverNotificationService()
-        val gmail = GmailService(
-            client = FakeGmailHttpClient.create(),
-            preferences = preferences,
-            clientIdOverride = FakeGmailHttpClient.CLIENT_ID,
-            httpServerFactory = FakeHttpServerFactory()
-        )
-        return BroadStatusNotificationService(gmail, preferences, rover)
-    }
-}
-
 internal enum class DevEnvironment { NORMAL, DEV_ENV_1, DEV_ENV_2 }
 
-private class BroadStatusNotificationService(
+internal class BroadStatusNotificationService @Inject constructor(
     private val gmail: GmailService,
     private val preferences: PreferencesWrapper,
     private val rover: RoverNotificationService

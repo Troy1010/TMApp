@@ -1,5 +1,6 @@
 plugins {
     kotlin("jvm") version "2.2.20"
+    kotlin("kapt") version "2.2.20"
     id("org.jetbrains.kotlin.plugin.compose") version "2.2.20"
     id("org.jetbrains.compose") version "1.9.0"
     application
@@ -21,6 +22,12 @@ dependencies {
     implementation("com.google.code.gson:gson:2.11.0")
     implementation("net.java.dev.jna:jna:5.14.0")
     implementation("me.friwi:jcefmaven:152.0.6")
+    implementation("com.google.dagger:dagger:2.61")
+    kapt("com.google.dagger:dagger-compiler:2.61")
+}
+
+kapt {
+    correctErrorTypes = true
 }
 
 kotlin {
