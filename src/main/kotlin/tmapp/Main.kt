@@ -521,9 +521,12 @@ private fun AppliedReminderLine(reminder: AppliedTaskReminder, timing: String, t
 private fun Workspace(component: ApplicationGraph) {
     val broadStatusTab = remember(component) { component.broadStatusTab() }
     val jobSearchTab = remember(component) { component.jobSearchTab() }
+    val tmAlgorithmTab = remember(component) { component.tmAlgorithmTab() }
     val miscTab = remember(component) { component.miscTab() }
     val gmailSettingsScreen = remember(component) { component.gmailSettingsScreen() }
-    val tasks = remember(broadStatusTab, jobSearchTab, miscTab) { listOf(broadStatusTab, jobSearchTab, miscTab) }
+    val tasks = remember(broadStatusTab, jobSearchTab, tmAlgorithmTab, miscTab) {
+        listOf(broadStatusTab, jobSearchTab, tmAlgorithmTab, miscTab)
+    }
     broadStatusTab.KeepReplyChecksRunning()
     val preferences = remember { Preferences.userNodeForPackage(TaskTab::class.java) }
     val savedTitle = preferences.get("selectedTaskTab", tasks.first().title)
