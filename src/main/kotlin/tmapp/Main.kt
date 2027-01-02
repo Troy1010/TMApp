@@ -12,6 +12,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Window
@@ -53,7 +55,6 @@ internal class BroadStatusTab @Inject constructor(
     private val initialNotifications = notifications.initialState
     private var appliedListings by mutableStateOf<List<AppliedListing>?>(null)
     private var loadError by mutableStateOf(false)
-    private var gmailAccounts by mutableStateOf(initialNotifications.gmailAccounts)
     private var gmailConnected by mutableStateOf(initialNotifications.gmailConnected)
     private var gmailBusy by mutableStateOf(false)
     private var gmailMessage by mutableStateOf<String?>(null)
@@ -105,43 +106,10 @@ internal class BroadStatusTab @Inject constructor(
             BroadStatusCard("Gmail responses", verticalSpacing = 12.dp) {
                 val responseSummary = when {
                     gmailBusy -> "Checking for responses…"
+                    !gmailConnected -> "Connect a Gmail account in Settings to check for replies."
                     savedReplyCount >= 0 -> responseCountLabel(savedReplyCount)
                     savedReplyCount == FAILED_REPLY_CHECK -> "Couldn't check for responses."
                     else -> "Waiting for the first automatic check."
-                }
-                val connectGmail: () -> Unit = {
-                    gmailBusy = true
-                    gmailMessage = "Waiting for Google sign-in…"
-                    scope.launch {
-                        try {
-                            val connectedAccount = withContext(Dispatchers.IO) { notifications.connectGmail() }
-                            gmailAccounts = notifications.gmailAccounts
-                            gmailConnected = gmailAccounts.isNotEmpty()
-                            savedReplyCount = UNKNOWN_REPLY_COUNT
-                            notifications.saveReplyCheck(lastReplyCheckAt ?: 0L, UNKNOWN_REPLY_COUNT)
-                            emailScanComplete = false
-                            emailResponses = emptyList()
-                            gmailMessage = "$connectedAccount connected with read-only access."
-                        } catch (e: Exception) {
-                            gmailMessage = e.message ?: "Gmail connection failed."
-                        } finally {
-                            gmailBusy = false
-                        }
-                    }
-                }
-                val disconnectGmail: (String) -> Unit = { accountEmail ->
-                    notifications.disconnectGmail(accountEmail)
-                    gmailAccounts = notifications.gmailAccounts
-                    gmailConnected = gmailAccounts.isNotEmpty()
-                    savedReplyCount = UNKNOWN_REPLY_COUNT
-                    notifications.saveReplyCheck(lastReplyCheckAt ?: 0L, UNKNOWN_REPLY_COUNT)
-                    emailScanComplete = false
-                    emailResponses = emptyList()
-                    if (!gmailConnected) {
-                        gmailMessage = "All Gmail accounts disconnected."
-                    } else {
-                        gmailMessage = "$accountEmail disconnected."
-                    }
                 }
                 val lastCheckText = lastReplyCheckAt?.let {
                     java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault())
@@ -153,56 +121,22 @@ internal class BroadStatusTab @Inject constructor(
                         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.Top) {
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(responseSummary, color = MaterialTheme.colorScheme.onSurface)
-                                if (!gmailConnected) {
-                                    Text(
-                                        "Set up the Gmail API and a Desktop app OAuth client in Google Cloud. Put TMAPP_GMAIL_CLIENT_ID and TMAPP_GMAIL_CLIENT_SECRET in gmail-client-secret.env in the TMApp folder, then restart TMApp.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                GmailConnectedAccountRows(gmailAccounts, gmailBusy, disconnectGmail)
                                 gmailMessage?.let {
                                     Text(it, style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                             Spacer(Modifier.width(16.dp))
-                            Column(horizontalAlignment = androidx.compose.ui.Alignment.End,
-                                verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                if (gmailConnected) LastReplyCheckLabel(lastCheckText)
-                                DisableSelection { Button(
-                                    enabled = !gmailBusy && initialNotifications.hasGmailClientId,
-                                    onClick = connectGmail
-                                ) { Text(if (gmailBusy) "Waiting for Google…" else if (gmailConnected) "Add Gmail account" else "Connect Gmail") } }
-                            }
+                            LastReplyCheckLabel(lastCheckText)
                         }
                     } else {
                         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(responseSummary, color = MaterialTheme.colorScheme.onSurface)
-                            if (!gmailConnected) {
-                                Text(
-                                    "Set up the Gmail API and a Desktop app OAuth client in Google Cloud. Put TMAPP_GMAIL_CLIENT_ID and TMAPP_GMAIL_CLIENT_SECRET in gmail-client-secret.env in the TMApp folder, then restart TMApp.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            GmailConnectedAccountRows(gmailAccounts, gmailBusy, disconnectGmail)
                             gmailMessage?.let {
                                 Text(it, style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                if (gmailConnected) {
-                                    Column(horizontalAlignment = androidx.compose.ui.Alignment.End,
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        LastReplyCheckLabel(lastCheckText)
-                                    }
-                                }
-                                DisableSelection { Button(
-                                    enabled = !gmailBusy && initialNotifications.hasGmailClientId,
-                                    onClick = connectGmail
-                                ) { Text(if (gmailBusy) "Waiting for Google…" else if (gmailConnected) "Add Gmail account" else "Connect Gmail") } }
-                            }
+                            LastReplyCheckLabel(lastCheckText)
                         }
                     }
                 }
@@ -334,10 +268,9 @@ internal class BroadStatusTab @Inject constructor(
                 runRoverCheck()
             }
             while (isActive) {
-                gmailAccounts = notifications.gmailAccounts
-                gmailConnected = gmailAccounts.isNotEmpty()
+                gmailConnected = notifications.gmailConnected
                 val now = System.currentTimeMillis()
-                if (gmailConnected && (savedReplyCount == UNKNOWN_REPLY_COUNT ||
+                if (gmailConnected && (notifications.replyCheckPending || savedReplyCount == UNKNOWN_REPLY_COUNT ||
                         now - (lastReplyCheckAt ?: 0L) >= REPLY_CHECK_INTERVAL_MS)) {
                     runReplyCheck()
                 }
@@ -358,8 +291,7 @@ internal class BroadStatusTab @Inject constructor(
             loadError = false
             val scan = withContext(Dispatchers.IO) { notifications.findReplies(listings) }
             emailResponses = scan.responses
-            gmailAccounts = notifications.gmailAccounts
-            gmailConnected = gmailAccounts.isNotEmpty()
+            gmailConnected = notifications.gmailConnected
             savedReplyCount = emailResponses.size
             emailScanComplete = true
             gmailMessage = scan.warnings.takeIf { it.isNotEmpty() }?.joinToString("\n")
@@ -401,25 +333,6 @@ private fun responseCountLabel(count: Int): String = when (count) {
     0 -> "No responses"
     1 -> "1 response"
     else -> "$count responses"
-}
-
-@Composable
-private fun GmailConnectedAccountRows(
-    accounts: List<String>,
-    isBusy: Boolean,
-    onDisconnect: (String) -> Unit
-) {
-    accounts.forEach { accountEmail ->
-        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            SelectionContainer(Modifier.weight(1f)) {
-                Text(accountEmail, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            DisableSelection {
-                TextButton(onClick = { onDisconnect(accountEmail) }, enabled = !isBusy) { Text("Disconnect") }
-            }
-        }
-    }
 }
 
 @Composable
@@ -484,30 +397,49 @@ private fun AppliedReminderLine(reminder: AppliedTaskReminder, timing: String, t
 private fun Workspace(component: ApplicationGraph) {
     val broadStatusTab = remember(component) { component.broadStatusTab() }
     val jobSearchTab = remember(component) { component.jobSearchTab() }
+    val gmailSettingsScreen = remember(component) { component.gmailSettingsScreen() }
     val tasks = remember(broadStatusTab, jobSearchTab) { listOf(broadStatusTab, jobSearchTab) }
     broadStatusTab.KeepReplyChecksRunning()
     val preferences = remember { Preferences.userNodeForPackage(TaskTab::class.java) }
     val savedTitle = preferences.get("selectedTaskTab", tasks.first().title)
     val restoredIndex = tasks.indexOfFirst { it.title == savedTitle }.takeIf { it >= 0 } ?: 0
     var selected by rememberSaveable { mutableIntStateOf(restoredIndex) }
+    var settingsVisible by rememberSaveable { mutableStateOf(false) }
     val stateHolder = rememberSaveableStateHolder()
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column {
-            ScrollableTabRow(
-                selectedTabIndex = selected,
-                edgePadding = 16.dp,
-                containerColor = MaterialTheme.colorScheme.surface
-            ) {
-                tasks.forEachIndexed { index, task ->
-                    Tab(selected = selected == index, onClick = {
-                        selected = index
-                        preferences.put("selectedTaskTab", task.title)
-                    },
-                        text = { Text(task.title) })
+            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                ScrollableTabRow(
+                    selectedTabIndex = selected,
+                    edgePadding = 16.dp,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    tasks.forEachIndexed { index, task ->
+                        Tab(selected = selected == index, onClick = {
+                            selected = index
+                            settingsVisible = false
+                            preferences.put("selectedTaskTab", task.title)
+                        }, text = { Text(task.title) })
+                    }
+                }
+                IconButton(onClick = { settingsVisible = !settingsVisible }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                    Text(
+                        if (settingsVisible) "←" else "⚙︎",
+                        modifier = Modifier.semantics {
+                            contentDescription = if (settingsVisible) "Back to ${tasks[selected].title}" else "Settings"
+                        },
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                 }
             }
-            stateHolder.SaveableStateProvider(selected) {
-                tasks[selected].Content()
+            if (settingsVisible) {
+                gmailSettingsScreen.Content()
+            } else {
+                stateHolder.SaveableStateProvider(selected) {
+                    tasks[selected].Content()
+                }
             }
         }
     }

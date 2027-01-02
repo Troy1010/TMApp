@@ -4,7 +4,6 @@ import tmapp.environment.*
 import javax.inject.Inject
 
 internal data class BroadStatusNotificationState(
-    val gmailAccounts: List<String>,
     val gmailConnected: Boolean,
     val hasGmailClientId: Boolean,
     val emailScanComplete: Boolean,
@@ -19,10 +18,12 @@ internal interface BroadStatusNotifications {
     val initialState: BroadStatusNotificationState
     val gmailAccounts: List<String>
     val gmailConnected: Boolean
+    val replyCheckPending: Boolean
 
     suspend fun connectGmail(): String
     fun disconnectGmail(accountEmail: String)
     fun findReplies(appliedListings: List<AppliedListing>): GmailReplyScan
+    fun markReplyCheckPending()
     suspend fun checkRoverNotifications(): Int
     fun saveReplyCheck(checkedAt: Long, responseCount: Int)
     fun saveRoverCheck(checkedAt: Long, unreadCount: Int?)
@@ -35,8 +36,9 @@ internal class BroadStatusNotificationService @Inject constructor(
 ) : BroadStatusNotifications {
     override val gmailAccounts: List<String> get() = gmail.connectedAccounts
     override val gmailConnected: Boolean get() = gmail.isConnected
+    override val replyCheckPending: Boolean
+        get() = preferences.getInt(GMAIL_REPLY_COUNT_KEY, UNKNOWN_REPLY_COUNT) == UNKNOWN_REPLY_COUNT
     override val initialState = BroadStatusNotificationState(
-        gmailAccounts = gmail.connectedAccounts,
         gmailConnected = gmail.isConnected,
         hasGmailClientId = gmail.hasClientId,
         emailScanComplete = false,
@@ -50,6 +52,7 @@ internal class BroadStatusNotificationService @Inject constructor(
     override suspend fun connectGmail(): String = gmail.connect()
     override fun disconnectGmail(accountEmail: String) = gmail.disconnect(accountEmail)
     override fun findReplies(appliedListings: List<AppliedListing>) = gmail.findReplies(appliedListings)
+    override fun markReplyCheckPending() = preferences.putInt(GMAIL_REPLY_COUNT_KEY, UNKNOWN_REPLY_COUNT)
     override suspend fun checkRoverNotifications(): Int = rover.checkUnreadNotifications()
 
     override fun saveReplyCheck(checkedAt: Long, responseCount: Int) {
