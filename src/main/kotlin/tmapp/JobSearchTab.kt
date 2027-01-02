@@ -708,8 +708,8 @@ private fun AppliedListingCard(
     ) {
         Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
           Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            SelectionContainer {
-              Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            SelectionContainer(Modifier.weight(1f)) {
+              Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                   Text(job.title, style = MaterialTheme.typography.titleLarge)
                   if (job.company.isNotBlank()) Text(job.company, style = MaterialTheme.typography.bodyMedium,
                       color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -727,7 +727,10 @@ private fun AppliedListingCard(
                 DisableSelection { TextButton(onClick = onUnmarkApplied) { Text("Unmark") } }
             }
           }
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          Row(
+              Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+          ) {
               DisableSelection { OutlinedButton(onClick = onFindRecruiter) { Text("Find recruiter") } }
               DisableSelection { OutlinedButton(onClick = onReachOutToRecruiter) { Text("Email recruiter") } }
               DisableSelection { OutlinedButton(onClick = { showNotImplemented = true }) { Text("Follow-up") } }
