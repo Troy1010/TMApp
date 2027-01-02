@@ -4,9 +4,9 @@ A personal Kotlin/JVM desktop workspace with Material 3 task tabs, built with Co
 
 ## Start on Windows
 
-Double-click **Start TMApp.vbs** to open the existing build immediately. The first launch builds the app if the distribution is missing. The root-level **DevEnvSettings.txt** selects the startup mode: `0` starts normally; `1` starts in DevEnv1 with sample Gmail responses and Rover notifications. Keyset_TM can switch modes by writing `0` or `1` to this file before launching TMApp. Missing or invalid contents default to normal mode.
+Double-click **Start TMApp.vbs** to open TMApp normally. The first launch builds the app if the distribution is missing.
 
-Double-click **Start TMApp - DevEnv1.vbs** to preview Broad Status with two sample Gmail responses and three Rover notifications. This mode is labeled in the window title and does not access Gmail or launch Rover.
+Double-click **Start TMApp - Possible DevEnv.vbs** to read the root-level **DevEnvSettings.txt** before launch: `0` starts normally; `1` starts in DevEnv1 with sample Gmail responses and Rover notifications. Keyset_TM can switch modes by writing `0` or `1` to this file before launching TMApp. Missing or invalid contents default to normal mode. DevEnv1 is labeled in the window title and does not access Gmail or launch Rover.
 
 After editing source code, close TMApp and double-click **Rebuild TMApp.vbs**. It runs Gradle and reports success or failure. The next launch uses the updated build. JDK 17 is required for rebuilding. The scripts use JAVA_HOME or the default Android Studio JDK location. Build output is saved to %TEMP%\TMApp-build.log.
 
