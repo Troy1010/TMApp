@@ -16,7 +16,7 @@ class RoverAppService {
         val script = extractAccessibilityScript()
         try {
             val process = ProcessBuilder(
-                "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                "powershell.exe", "-WindowStyle", "Hidden", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                 "-File", script.toString()
             ).redirectErrorStream(true).start()
             if (!process.waitFor(50, TimeUnit.SECONDS)) {
