@@ -85,6 +85,8 @@ class GmailService internal constructor(
         get() = readConnectedAccountEmails() + if (!preferences.get(GMAIL_REFRESH_TOKEN_KEY, null).isNullOrBlank()) {
             listOf(LEGACY_GMAIL_ACCOUNT)
         } else emptyList()
+    val calendarAuthorizedAccounts: List<String>
+        get() = readEmailList(GMAIL_CALENDAR_AUTHORIZED_ACCOUNT_EMAILS_KEY)
     val isConnected: Boolean get() = connectedAccounts.isNotEmpty()
 
     fun disconnect(accountEmail: String) {
@@ -94,9 +96,10 @@ class GmailService internal constructor(
         }
         preferences.remove(gmailRefreshTokenPreferenceKey(accountEmail))
         writeConnectedAccountEmails(readConnectedAccountEmails().filterNot { it.equals(accountEmail, ignoreCase = true) })
+        writeCalendarAuthorizedAccounts(calendarAuthorizedAccounts.filterNot { it.equals(accountEmail, ignoreCase = true) })
     }
 
-    fun connect(): String {
+    fun connect(expectedAccountEmail: String? = null): String {
         val clientId = clientIdFromFile
             ?: error("Add TMAPP_GMAIL_CLIENT_ID to gmail-client-secret.env, then restart TMApp.")
         require(clientId.trim().endsWith(".apps.googleusercontent.com")) {
@@ -135,13 +138,14 @@ class GmailService internal constructor(
                 "client_id" to clientId.trim(),
                 "redirect_uri" to redirectUri,
                 "response_type" to "code",
-                "scope" to GMAIL_READONLY_SCOPE,
+                "scope" to GOOGLE_READONLY_SCOPES,
                 "access_type" to "offline",
                 "prompt" to "consent select_account",
                 "state" to state,
                 "code_challenge" to challenge,
                 "code_challenge_method" to "S256"
             )
+            expectedAccountEmail?.let { params["login_hint"] = it }
             val authorizationUri = URI.create("https://accounts.google.com/o/oauth2/v2/auth?${formEncode(params)}")
             Desktop.getDesktop().browse(authorizationUri)
             val code = codeResult.get(5, TimeUnit.MINUTES)
@@ -159,7 +163,14 @@ class GmailService internal constructor(
                 ?: error("Google didn't return a refresh token. Try connecting again and accept read-only access.")
             saveAccessToken(refresh, root)
             val accountEmail = fetchAccountEmail(refresh)
+            if (expectedAccountEmail != null && !expectedAccountEmail.equals(accountEmail, ignoreCase = true)) {
+                error("Google signed in as $accountEmail. Select $expectedAccountEmail to authorize that calendar.")
+            }
             saveAccountRefreshToken(accountEmail, refresh)
+            val grantedScopes = root.get("scope")?.asString?.split(' ')?.toSet()
+            if (grantedScopes == null || CALENDAR_READONLY_SCOPE in grantedScopes) {
+                writeCalendarAuthorizedAccounts(calendarAuthorizedAccounts + accountEmail)
+            }
             return accountEmail
         } finally {
             server.stop(0)
@@ -239,9 +250,14 @@ class GmailService internal constructor(
         }
     }
 
-    private fun apiGet(refreshToken: String, path: String, query: Map<String, String>): String {
+    private fun apiGet(
+        refreshToken: String,
+        path: String,
+        query: Map<String, String>,
+        host: String = "gmail.googleapis.com"
+    ): String {
         val queryString = query.takeIf { it.isNotEmpty() }?.let { "?${formEncode(it)}" }.orEmpty()
-        val uri = URI.create("https://gmail.googleapis.com$path$queryString")
+        val uri = URI.create("https://$host$path$queryString")
         var response = client.send(
             HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(30))
                 .header("Authorization", "Bearer ${validAccessToken(refreshToken)}").GET().build()
@@ -253,8 +269,32 @@ class GmailService internal constructor(
                     .header("Authorization", "Bearer ${validAccessToken(refreshToken)}").GET().build()
             )
         }
-        check(response.statusCode in 200..299) { "Gmail API returned ${response.statusCode}: ${response.body.take(400)}" }
+        check(response.statusCode in 200..299) { "Google API returned ${response.statusCode}: ${response.body.take(400)}" }
         return response.body
+    }
+
+    internal fun fetchCalendarListJson(accountEmail: String): String {
+        require(calendarAuthorizedAccounts.any { it.equals(accountEmail, ignoreCase = true) }) {
+            "Calendar access hasn't been authorized for $accountEmail."
+        }
+        val refreshToken = preferences.get(gmailRefreshTokenPreferenceKey(accountEmail), null)
+            ?: error("No Gmail connection found for $accountEmail.")
+        return apiGet(refreshToken, "/calendar/v3/users/me/calendarList", emptyMap(), host = "www.googleapis.com")
+    }
+
+    internal fun fetchCalendarEventsJson(accountEmail: String, calendarId: String, query: Map<String, String>): String {
+        require(calendarAuthorizedAccounts.any { it.equals(accountEmail, ignoreCase = true) }) {
+            "Calendar access hasn't been authorized for $accountEmail."
+        }
+        val refreshToken = preferences.get(gmailRefreshTokenPreferenceKey(accountEmail), null)
+            ?: error("No Gmail connection found for $accountEmail.")
+        val encodedCalendarId = URLEncoder.encode(calendarId, StandardCharsets.UTF_8).replace("+", "%20")
+        return apiGet(
+            refreshToken,
+            "/calendar/v3/calendars/$encodedCalendarId/events",
+            query,
+            host = "www.googleapis.com"
+        )
     }
 
     @Synchronized
@@ -294,13 +334,25 @@ class GmailService internal constructor(
     }
 
     private fun readConnectedAccountEmails(): List<String> = runCatching {
-        val raw = preferences.get(GMAIL_ACCOUNT_EMAILS_KEY, null) ?: return@runCatching emptyList()
+        readEmailList(GMAIL_ACCOUNT_EMAILS_KEY)
+    }.getOrDefault(emptyList())
+
+    private fun readEmailList(key: String): List<String> = runCatching {
+        val raw = preferences.get(key, null) ?: return@runCatching emptyList()
         JsonParser.parseString(raw).asJsonArray.mapNotNull { it.asString?.trim()?.takeIf(String::isNotEmpty) }
     }.getOrDefault(emptyList())
 
     private fun writeConnectedAccountEmails(emails: List<String>) {
-        if (emails.isEmpty()) preferences.remove(GMAIL_ACCOUNT_EMAILS_KEY)
-        else preferences.put(GMAIL_ACCOUNT_EMAILS_KEY, com.google.gson.Gson().toJson(emails.distinctBy { it.lowercase() }))
+        writeEmailList(GMAIL_ACCOUNT_EMAILS_KEY, emails)
+    }
+
+    private fun writeCalendarAuthorizedAccounts(emails: List<String>) =
+        writeEmailList(GMAIL_CALENDAR_AUTHORIZED_ACCOUNT_EMAILS_KEY, emails)
+
+    private fun writeEmailList(key: String, emails: List<String>) {
+        val uniqueEmails = emails.distinctBy { it.lowercase() }
+        if (uniqueEmails.isEmpty()) preferences.remove(key)
+        else preferences.put(key, com.google.gson.Gson().toJson(uniqueEmails))
     }
 
     private fun saveAccountRefreshToken(email: String, refreshToken: String) {
@@ -341,12 +393,15 @@ class GmailService internal constructor(
         private const val GMAIL_CLIENT_SECRET_KEY = "TMAPP_GMAIL_CLIENT_SECRET"
         private const val GMAIL_ENV_FILE = "gmail-client-secret.env"
         private const val GMAIL_READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+        private const val CALENDAR_READONLY_SCOPE = "https://www.googleapis.com/auth/calendar.readonly"
+        private const val GOOGLE_READONLY_SCOPES = "$GMAIL_READONLY_SCOPE $CALENDAR_READONLY_SCOPE"
         private const val TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
     }
 }
 
 internal const val GMAIL_REFRESH_TOKEN_KEY = "gmailRefreshToken"
 internal const val GMAIL_ACCOUNT_EMAILS_KEY = "gmailAccountEmails"
+internal const val GMAIL_CALENDAR_AUTHORIZED_ACCOUNT_EMAILS_KEY = "gmailCalendarAuthorizedAccounts"
 internal const val LEGACY_GMAIL_ACCOUNT = "Previously connected Gmail account"
 
 internal fun gmailRefreshTokenPreferenceKey(email: String): String {

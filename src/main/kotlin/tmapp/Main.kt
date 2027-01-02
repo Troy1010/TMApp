@@ -62,6 +62,9 @@ internal class BroadStatusTab @Inject constructor(
     private var emailResponses by mutableStateOf(initialNotifications.emailResponses)
     private var savedReplyCount by mutableIntStateOf(initialNotifications.savedReplyCount)
     private var lastReplyCheckAt by mutableStateOf(initialNotifications.lastReplyCheckAt)
+    private var calendarScan by mutableStateOf<CalendarEventScan?>(null)
+    private var calendarBusy by mutableStateOf(false)
+    private var lastCalendarCheckAt by mutableStateOf(initialNotifications.lastCalendarCheckAt)
     private var roverBusy by mutableStateOf(false)
     private var roverUnreadCount by mutableStateOf(initialNotifications.roverUnreadCount)
     private var roverCheckError by mutableStateOf<String?>(null)
@@ -76,6 +79,7 @@ internal class BroadStatusTab @Inject constructor(
             runCatching { withContext(Dispatchers.IO) { service.loadAppliedListings() } }
                 .onSuccess { appliedListings = it }
                 .onFailure { loadError = true }
+            runCalendarCheck()
         }
 
         val today = LocalDate.now()
@@ -106,7 +110,7 @@ internal class BroadStatusTab @Inject constructor(
             BroadStatusCard("Gmail responses", verticalSpacing = 12.dp) {
                 val responseSummary = when {
                     gmailBusy -> "Checking for responses…"
-                    !gmailConnected -> "Connect a Gmail account in Settings to check for replies."
+                    !gmailConnected -> "Gmail isn't connected."
                     savedReplyCount >= 0 -> responseCountLabel(savedReplyCount)
                     savedReplyCount == FAILED_REPLY_CHECK -> "Couldn't check for responses."
                     else -> "Waiting for the first automatic check."
@@ -172,6 +176,72 @@ internal class BroadStatusTab @Inject constructor(
                             }
                         }
                     }
+            }
+
+            BroadStatusCard("Upcoming calendar events", verticalSpacing = 10.dp) {
+                val lastCalendarCheckText = lastCalendarCheckAt?.let {
+                    java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault())
+                        .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy h:mm a"))
+                } ?: "Never"
+                val calendarSummary = when {
+                    calendarBusy -> "Checking Google Calendar…"
+                    calendarScan == null -> "Calendar hasn't been checked yet."
+                    calendarScan?.events?.isNotEmpty() == true ->
+                        "${calendarScan?.events?.size} upcoming event${if (calendarScan?.events?.size == 1) "" else "s"}"
+                    calendarScan?.warning != null -> calendarScan?.warning.orEmpty()
+                    else -> "No upcoming events in the next 7 days."
+                }
+                val calendarSetupRequired = calendarScan?.warning ==
+                    "Authorize Calendar access for a connected account in Settings to see upcoming events."
+                val calendarSummaryColor = if (calendarSetupRequired) Color(0xFFB6A2CC)
+                    else MaterialTheme.colorScheme.onSurface
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    if (maxWidth >= 820.dp) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.Top) {
+                            Text(calendarSummary, modifier = Modifier.weight(1f), color = calendarSummaryColor)
+                            Spacer(Modifier.width(16.dp))
+                            CalendarCheckControls(
+                                checkedText = lastCalendarCheckText,
+                                isBusy = calendarBusy,
+                                onCheck = { scope.launch { runCalendarCheck() } }
+                            )
+                        }
+                    } else {
+                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(calendarSummary, color = calendarSummaryColor)
+                            CalendarCheckControls(
+                                checkedText = lastCalendarCheckText,
+                                isBusy = calendarBusy,
+                                onCheck = { scope.launch { runCalendarCheck() } }
+                            )
+                        }
+                    }
+                }
+                if (calendarScan?.events?.isNotEmpty() == true) {
+                    calendarScan?.warning?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                calendarScan?.events?.forEach { event ->
+                    HorizontalDivider()
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.Top) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(event.summary, style = MaterialTheme.typography.bodyMedium)
+                            Text("${event.accountEmail} · ${event.calendarName}", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (event.location.isNotBlank()) {
+                                Text(event.location, style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        Text(
+                            formatCalendarEventTime(event),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
 
             BroadStatusCard("Rover notifications") {
@@ -274,6 +344,7 @@ internal class BroadStatusTab @Inject constructor(
                         now - (lastReplyCheckAt ?: 0L) >= REPLY_CHECK_INTERVAL_MS)) {
                     runReplyCheck()
                 }
+                if (notifications.calendarCheckPending) runCalendarCheck()
                 delay(SCHEDULER_RECHECK_MS)
             }
         }
@@ -305,6 +376,21 @@ internal class BroadStatusTab @Inject constructor(
         }
     }
 
+    private suspend fun runCalendarCheck() {
+        if (calendarBusy) return
+        calendarBusy = true
+        try {
+            calendarScan = withContext(Dispatchers.IO) { notifications.findUpcomingCalendarEvents() }
+        } catch (e: Exception) {
+            calendarScan = CalendarEventScan(emptyList(), e.message ?: "Couldn't check Google Calendar.")
+        } finally {
+            val checkedAt = System.currentTimeMillis()
+            lastCalendarCheckAt = checkedAt
+            notifications.saveCalendarCheck(checkedAt)
+            calendarBusy = false
+        }
+    }
+
     private suspend fun runRoverCheck() {
         if (roverBusy) return
         roverBusy = true
@@ -333,6 +419,31 @@ private fun responseCountLabel(count: Int): String = when (count) {
     0 -> "No responses"
     1 -> "1 response"
     else -> "$count responses"
+}
+
+private fun formatCalendarEventTime(event: UpcomingCalendarEvent): String {
+    val pattern = if (event.isAllDay) "EEE, MMM d · 'all day'" else "EEE, MMM d · h:mm a"
+    return event.startsAt.atZone(java.time.ZoneId.systemDefault())
+        .format(java.time.format.DateTimeFormatter.ofPattern(pattern))
+}
+
+@Composable
+private fun CalendarCheckControls(
+    checkedText: String,
+    isBusy: Boolean,
+    onCheck: () -> Unit
+) {
+    Column(
+        horizontalAlignment = androidx.compose.ui.Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        LastReplyCheckLabel(checkedText)
+        DisableSelection {
+            FilledTonalButton(onClick = onCheck, enabled = !isBusy) {
+                Text(if (isBusy) "Checking…" else "Check calendar")
+            }
+        }
+    }
 }
 
 @Composable
@@ -409,18 +520,35 @@ private fun Workspace(component: ApplicationGraph) {
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column {
             Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                ScrollableTabRow(
-                    selectedTabIndex = selected,
-                    edgePadding = 16.dp,
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    tasks.forEachIndexed { index, task ->
-                        Tab(selected = selected == index, onClick = {
-                            selected = index
-                            settingsVisible = false
-                            preferences.put("selectedTaskTab", task.title)
-                        }, text = { Text(task.title) })
+                if (settingsVisible) {
+                    ScrollableTabRow(
+                        selectedTabIndex = selected,
+                        edgePadding = 16.dp,
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.weight(1f),
+                        indicator = {}
+                    ) {
+                        tasks.forEachIndexed { index, task ->
+                            Tab(selected = false, onClick = {
+                                selected = index
+                                settingsVisible = false
+                                preferences.put("selectedTaskTab", task.title)
+                            }, text = { Text(task.title) })
+                        }
+                    }
+                } else {
+                    ScrollableTabRow(
+                        selectedTabIndex = selected,
+                        edgePadding = 16.dp,
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        tasks.forEachIndexed { index, task ->
+                            Tab(selected = selected == index, onClick = {
+                                selected = index
+                                preferences.put("selectedTaskTab", task.title)
+                            }, text = { Text(task.title) })
+                        }
                     }
                 }
                 IconButton(onClick = { settingsVisible = !settingsVisible }, modifier = Modifier.padding(horizontal = 8.dp)) {

@@ -16,6 +16,8 @@ internal object FakeGmailHttpClient {
         val responseBody = when (request.uri().path) {
             "/token" -> """{"access_token":"fake-access-token","expires_in":3600}"""
             "/gmail/v1/users/me/profile" -> """{"emailAddress":"fake-inbox@example.test"}"""
+            "/calendar/v3/users/me/calendarList" -> """{"items":[{"id":"primary","summary":"Primary","primary":true,"selected":true}]}"""
+            "/calendar/v3/calendars/primary/events" -> fakeCalendarEvents()
             "/gmail/v1/users/me/messages" -> """{"messages":[{"id":"fake-message-1","threadId":"fake-thread-1"},{"id":"fake-message-2","threadId":"fake-thread-2"}]}"""
             "/gmail/v1/users/me/threads/fake-thread-1" -> fakeGmailThread(
                 id = "fake-message-1",
@@ -36,4 +38,10 @@ internal object FakeGmailHttpClient {
 
     private fun fakeGmailThread(id: String, sender: String, subject: String, snippet: String): String =
         """{"messages":[{"id":"$id","labelIds":["INBOX"],"internalDate":"${System.currentTimeMillis()}","payload":{"headers":[{"name":"From","value":"$sender"},{"name":"Subject","value":"$subject"}]},"snippet":"$snippet"}]}"""
+
+    private fun fakeCalendarEvents(): String {
+        val start = java.time.Instant.now().plusSeconds(60 * 60).toString()
+        val end = java.time.Instant.now().plusSeconds(2 * 60 * 60).toString()
+        return """{"items":[{"id":"fake-calendar-event","summary":"Sample upcoming event","start":{"dateTime":"$start"},"end":{"dateTime":"$end"}}]}"""
+    }
 }

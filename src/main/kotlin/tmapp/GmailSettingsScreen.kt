@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -42,6 +41,7 @@ internal class GmailSettingsScreen @Inject constructor(
 ) {
     private val hasGmailClientId = notifications.initialState.hasGmailClientId
     private var accounts by mutableStateOf(notifications.gmailAccounts)
+    private var calendarAuthorizedAccounts by mutableStateOf(notifications.calendarAuthorizedAccounts)
     private var isBusy by mutableStateOf(false)
     private var statusMessage by mutableStateOf<String?>(null)
 
@@ -51,6 +51,7 @@ internal class GmailSettingsScreen @Inject constructor(
         LaunchedEffect(this) {
             while (isActive) {
                 accounts = notifications.gmailAccounts
+                calendarAuthorizedAccounts = notifications.calendarAuthorizedAccounts
                 delay(1500)
             }
         }
@@ -69,10 +70,15 @@ internal class GmailSettingsScreen @Inject constructor(
                     Modifier.fillMaxWidth().padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("Gmail accounts", style = MaterialTheme.typography.titleLarge)
+                    Text("Google accounts", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "Connect each Google account TMApp should check for job application replies. Access is read-only.",
+                        "Connect the Google accounts TMApp should check for job application replies. Grant Calendar read-only access on any account whose upcoming events should appear in Broad Status.",
                         style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        "Enable Gmail API and Google Calendar API in the same Google Cloud project. Add the calendar.readonly scope under Google Auth Platform → Data Access.",
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     if (!hasGmailClientId) {
@@ -91,17 +97,58 @@ internal class GmailSettingsScreen @Inject constructor(
                                 Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                SelectionContainer(Modifier.weight(1f)) {
-                                    Text(accountEmail, style = MaterialTheme.typography.bodyMedium)
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    SelectionContainer {
+                                        Text(accountEmail, style = MaterialTheme.typography.bodyMedium)
+                                    }
+                                    Text(
+                                        if (calendarAuthorizedAccounts.any { it.equals(accountEmail, ignoreCase = true) })
+                                            "Calendar read-only access enabled"
+                                        else "Calendar access needs authorization",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                                 Spacer(Modifier.width(8.dp))
                                 DisableSelection {
+                                    if (hasGmailClientId) {
+                                        TextButton(
+                                            onClick = {
+                                                isBusy = true
+                                                statusMessage = "Select $accountEmail in Google sign-in to grant Calendar access."
+                                                scope.launch {
+                                                    try {
+                                                        val authorizedEmail = withContext(Dispatchers.IO) {
+                                                            notifications.connectGmail(accountEmail)
+                                                        }
+                                                        accounts = notifications.gmailAccounts
+                                                        calendarAuthorizedAccounts = notifications.calendarAuthorizedAccounts
+                                                        notifications.markReplyCheckPending()
+                                                        notifications.markCalendarCheckPending()
+                                                        statusMessage = "$authorizedEmail authorized for read-only Calendar access."
+                                                    } catch (e: Exception) {
+                                                        statusMessage = e.message ?: "Calendar authorization failed."
+                                                    } finally {
+                                                        isBusy = false
+                                                    }
+                                                }
+                                            },
+                                            enabled = !isBusy
+                                        ) {
+                                            Text(if (calendarAuthorizedAccounts.any { it.equals(accountEmail, ignoreCase = true) })
+                                                "Reauthorize Calendar" else "Authorize Calendar")
+                                        }
+                                    }
                                     TextButton(
                                         onClick = {
                                             notifications.disconnectGmail(accountEmail)
                                             accounts = notifications.gmailAccounts
+                                            calendarAuthorizedAccounts = notifications.calendarAuthorizedAccounts
                                             statusMessage = "$accountEmail disconnected."
-                                            if (notifications.gmailConnected) notifications.markReplyCheckPending()
+                                            if (notifications.gmailConnected) {
+                                                notifications.markReplyCheckPending()
+                                                notifications.markCalendarCheckPending()
+                                            }
                                         },
                                         enabled = !isBusy
                                     ) { Text("Disconnect") }
@@ -124,8 +171,10 @@ internal class GmailSettingsScreen @Inject constructor(
                                         try {
                                             val accountEmail = withContext(Dispatchers.IO) { notifications.connectGmail() }
                                             accounts = notifications.gmailAccounts
+                                            calendarAuthorizedAccounts = notifications.calendarAuthorizedAccounts
                                             notifications.markReplyCheckPending()
-                                            statusMessage = "$accountEmail connected. TMApp will check for replies shortly."
+                                            notifications.markCalendarCheckPending()
+                                            statusMessage = "$accountEmail connected. TMApp will check Gmail and Calendar shortly."
                                         } catch (e: Exception) {
                                             statusMessage = e.message ?: "Gmail connection failed."
                                         } finally {
