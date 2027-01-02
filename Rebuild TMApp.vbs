@@ -17,7 +17,7 @@ shell.Environment("PROCESS")("JAVA_HOME") = javaHome
 log = shell.ExpandEnvironmentStrings("%TEMP%") & "\TMApp-build.log"
 result = shell.Run("cmd.exe /d /c gradlew.bat installDist installDevEnvDist > " & q & log & q & " 2>&1", 0, True)
 If result = 0 Then
-    MsgBox "Both TMApp builds were rebuilt. Use Start TMApp for normal mode, or Start TMApp - Possible DevEnv for the DevEnv build.", 64, "TMApp"
+    MsgBox "Both TMApp builds were rebuilt. Use Launch TMApp - Production for normal mode, or Launch TMApp - Development for the DevEnv build.", 64, "TMApp"
 Else
     MsgBox "The rebuild failed. Check the build log:" & vbCrLf & log, 16, "TMApp"
 End If
