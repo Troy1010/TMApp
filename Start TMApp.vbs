@@ -1,10 +1,19 @@
 Option Explicit
-Dim shell, fs, root, javaHome, javaw, command, result, q, jar, log
+Dim shell, fs, root, javaHome, javaw, command, result, q, jar, log, envFile, envValue, envArgument, envReader
 Set shell = CreateObject("WScript.Shell")
 Set fs = CreateObject("Scripting.FileSystemObject")
 q = Chr(34)
 root = fs.GetParentFolderName(WScript.ScriptFullName)
 shell.CurrentDirectory = root
+envValue = "0"
+envFile = root & "\DevEnvSettings.txt"
+If fs.FileExists(envFile) Then
+    Set envReader = fs.OpenTextFile(envFile, 1, False)
+    envValue = Trim(envReader.ReadAll)
+    envReader.Close
+End If
+envArgument = ""
+If envValue = "1" Then envArgument = " --fake-notifications"
 javaHome = shell.ExpandEnvironmentStrings("%JAVA_HOME%")
 If Not fs.FileExists(javaHome & "\bin\javac.exe") Then
     javaHome = "C:\Program Files\Android\Android Studio\jbr"
@@ -25,7 +34,7 @@ If Not fs.FileExists(jar) Then
         WScript.Quit 1
     End If
 End If
-command = javaw & " -cp " & q & root & "\build\install\TMApp\lib\*" & q & " tmapp.MainKt"
+command = javaw & " -cp " & q & root & "\build\install\TMApp\lib\*" & q & " tmapp.MainKt" & envArgument
 On Error Resume Next
 shell.Run command, 0, False
 If Err.Number <> 0 Then
