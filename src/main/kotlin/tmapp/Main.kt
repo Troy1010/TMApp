@@ -29,6 +29,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
+import tmapp.environment.EnvironmentModule
+import tmapp.environment.FakeEnvironmentModule
 
 /** Register additional task tabs here as the workspace grows. */
 interface TaskTab {
@@ -489,7 +491,13 @@ fun main(args: Array<String>) {
         args.any { it.equals("--dev-env-1", ignoreCase = true) || it.equals("--fake-notifications", ignoreCase = true) } -> DevEnvironment.DEV_ENV_1
         else -> DevEnvironment.NORMAL
     }
-    val component = DaggerApplicationComponent.factory().create(devEnvironment)
+    val environmentModule = when (devEnvironment) {
+        DevEnvironment.NORMAL -> EnvironmentModule.real()
+        DevEnvironment.DEV_ENV_1, DevEnvironment.DEV_ENV_2 -> FakeEnvironmentModule.create(devEnvironment)
+    }
+    val component = DaggerApplicationComponent.builder()
+        .environmentModule(environmentModule)
+        .build()
     val windowTitle = when (devEnvironment) {
         DevEnvironment.NORMAL -> "TMApp"
         DevEnvironment.DEV_ENV_1 -> "TMApp — DevEnv1"
