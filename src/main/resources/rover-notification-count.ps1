@@ -5,7 +5,11 @@ Add-Type -AssemblyName UIAutomationTypes
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
-Add-Type -TypeDefinition @'
+$overlayReferences = @(
+    [System.Windows.Forms.Form].Assembly.Location,
+    [System.Drawing.Bitmap].Assembly.Location
+)
+Add-Type -ReferencedAssemblies $overlayReferences -TypeDefinition @'
 using System;
 using System.Drawing;
 using System.Runtime.InteropServices;
