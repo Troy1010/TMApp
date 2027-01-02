@@ -6,6 +6,23 @@ plugins {
     application
 }
 
+val mainSourceSet = sourceSets.named("main").get()
+val devEnvSourceSet = sourceSets.create("devEnv") {
+    compileClasspath += mainSourceSet.output
+    runtimeClasspath += mainSourceSet.output
+}
+
+configurations.named(devEnvSourceSet.implementationConfigurationName) {
+    extendsFrom(configurations.named("implementation").get())
+}
+configurations.named(devEnvSourceSet.runtimeOnlyConfigurationName) {
+    extendsFrom(configurations.named("runtimeOnly").get())
+}
+
+tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileDevEnvKotlin") {
+    friendPaths.from(mainSourceSet.output)
+}
+
 repositories {
     google()
     mavenCentral()
@@ -24,6 +41,7 @@ dependencies {
     implementation("me.friwi:jcefmaven:152.0.6")
     implementation("com.google.dagger:dagger:2.61")
     kapt("com.google.dagger:dagger-compiler:2.61")
+    add("kaptDevEnv", "com.google.dagger:dagger-compiler:2.61")
 }
 
 kapt {
@@ -39,6 +57,23 @@ compose.resources {
 }
 application {
     mainClass.set("tmapp.MainKt")
+}
+
+val devEnvJar by tasks.registering(Jar::class) {
+    archiveBaseName.set("TMApp-DevEnv")
+    from(devEnvSourceSet.output)
+    dependsOn(tasks.named(devEnvSourceSet.classesTaskName))
+}
+
+tasks.register<Sync>("installDevEnvDist") {
+    dependsOn(tasks.named("installDist"), devEnvJar)
+    into(layout.buildDirectory.dir("install/TMApp-DevEnv"))
+    from(layout.buildDirectory.dir("install/TMApp/lib")) {
+        into("lib")
+    }
+    from(devEnvJar) {
+        into("lib")
+    }
 }
 
 

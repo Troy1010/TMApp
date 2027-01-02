@@ -26,8 +26,6 @@ internal interface BroadStatusNotifications {
     fun saveRoverCheck(checkedAt: Long, unreadCount: Int?)
 }
 
-internal enum class DevEnvironment { NORMAL, DEV_ENV_1, DEV_ENV_2 }
-
 internal class BroadStatusNotificationService @Inject constructor(
     private val gmail: GmailService,
     private val preferences: PreferencesWrapper,

@@ -1,6 +1,5 @@
 package tmapp.environment
 
-import kotlinx.coroutines.delay
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -58,12 +57,5 @@ class RoverAppService : RoverNotificationService {
             Files.deleteIfExists(script)
             throw error
         }
-    }
-}
-
-internal class FakeRoverNotificationService : RoverNotificationService {
-    override suspend fun checkUnreadNotifications(): Int {
-        delay(250)
-        return 3
     }
 }

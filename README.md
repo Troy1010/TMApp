@@ -4,11 +4,11 @@ A personal Kotlin/JVM desktop workspace with Material 3 task tabs, built with Co
 
 ## Start on Windows
 
-Double-click **Start TMApp.vbs** to open TMApp normally. The first launch builds the app if the distribution is missing.
+Double-click **Start TMApp.vbs** to open the production build. The first launch builds it if the distribution is missing. This compilation contains the real environment module and excludes DevEnv-only modules and fake implementations.
 
-Double-click **Start TMApp - Possible DevEnv.vbs** to read the root-level **settings.devenv.txt** before launch. The file uses `launchMode = "Name"`, where the name matches an entry in **DevEnvList.txt**: `Normal`, `DevEnv1`, or `DevEnv2`. DevEnv1 uses fake Gmail responses and Rover notifications; DevEnv2 uses fake Gmail responses and performs a real Rover check. Both DevEnvs use a fake stale Rover timestamp to trigger the automatic check on launch. A missing or unrecognized setting defaults to normal mode. The active DevEnv is shown in the window title. DevEnv1 does not access Gmail or launch Rover.
+Double-click **Start TMApp - Possible DevEnv.vbs** to read the root-level **settings.devenv.txt** and launch the separate DevEnv compilation. The file uses `launchMode = "Name"`, where the name matches an entry in **DevEnvList.txt**: `Normal`, `DevEnv1`, or `DevEnv2`. DevEnv1 uses fake Gmail responses and Rover notifications; DevEnv2 uses fake Gmail responses and performs a real Rover check. Both DevEnvs use a fake stale Rover timestamp to trigger the automatic check on launch. A missing or unrecognized setting defaults to normal mode. The active DevEnv is shown in the window title. DevEnv1 does not access Gmail or launch Rover.
 
-After editing source code, close TMApp and double-click **Rebuild TMApp.vbs**. It runs Gradle and reports success or failure. The next launch uses the updated build. JDK 17 is required for rebuilding. The scripts use JAVA_HOME or the default Android Studio JDK location. Build output is saved to %TEMP%\TMApp-build.log.
+After editing source code, close TMApp and double-click **Rebuild TMApp.vbs**. It builds both distributions and reports success or failure. The next launch uses the updated build. JDK 17 is required for rebuilding. The scripts use JAVA_HOME or the default Android Studio JDK location. Build output is saved to %TEMP%\TMApp-build.log.
 
 ## Job Search
 
@@ -42,7 +42,8 @@ Job Search has a second tab row: **Base** contains listings and filters, and **C
 ## Development
 
 ```powershell
-.\gradlew.bat build
+.\gradlew.bat installDist
+.\gradlew.bat installDevEnvDist
 .\gradlew.bat run
 ```
 

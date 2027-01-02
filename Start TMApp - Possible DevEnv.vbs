@@ -47,16 +47,16 @@ If fs.FileExists(javaHome & "\bin\javaw.exe") Then
 Else
     javaw = "javaw.exe"
 End If
-jar = root & "\build\install\TMApp\lib\TMApp.jar"
+jar = root & "\build\install\TMApp-DevEnv\lib\TMApp-DevEnv.jar"
 If Not fs.FileExists(jar) Then
     log = shell.ExpandEnvironmentStrings("%TEMP%") & "\TMApp-build.log"
-    result = shell.Run("cmd.exe /d /c gradlew.bat installDist > " & q & log & q & " 2>&1", 0, True)
+    result = shell.Run("cmd.exe /d /c gradlew.bat installDevEnvDist > " & q & log & q & " 2>&1", 0, True)
     If result <> 0 Or Not fs.FileExists(jar) Then
         MsgBox "TMApp could not be built. Install JDK 17 and check the build log:" & vbCrLf & log, 16, "TMApp"
         WScript.Quit 1
     End If
 End If
-command = javaw & " -cp " & q & root & "\build\install\TMApp\lib\*" & q & " tmapp.MainKt" & envArgument
+command = javaw & " -cp " & q & root & "\build\install\TMApp-DevEnv\lib\*" & q & " tmapp.DevEnvMainKt" & envArgument
 On Error Resume Next
 shell.Run command, 0, False
 If Err.Number <> 0 Then

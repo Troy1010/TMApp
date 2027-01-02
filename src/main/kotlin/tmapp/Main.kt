@@ -30,7 +30,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import tmapp.environment.EnvironmentModule
-import tmapp.environment.FakeEnvironmentModule
 
 /** Register additional task tabs here as the workspace grows. */
 interface TaskTab {
@@ -453,7 +452,7 @@ private fun AppliedReminderLine(reminder: AppliedTaskReminder, timing: String, t
 }
 
 @Composable
-private fun Workspace(component: ApplicationComponent) {
+private fun Workspace(component: ApplicationGraph) {
     val broadStatusTab = remember(component) { component.broadStatusTab() }
     val jobSearchTab = remember(component) { component.jobSearchTab() }
     val tasks = remember(broadStatusTab, jobSearchTab) { listOf(broadStatusTab, jobSearchTab) }
@@ -485,24 +484,7 @@ private fun Workspace(component: ApplicationComponent) {
     }
 }
 
-fun main(args: Array<String>) {
-    val devEnvironment = when {
-        args.any { it.equals("--dev-env-2", ignoreCase = true) } -> DevEnvironment.DEV_ENV_2
-        args.any { it.equals("--dev-env-1", ignoreCase = true) || it.equals("--fake-notifications", ignoreCase = true) } -> DevEnvironment.DEV_ENV_1
-        else -> DevEnvironment.NORMAL
-    }
-    val environmentModule = when (devEnvironment) {
-        DevEnvironment.NORMAL -> EnvironmentModule.real()
-        DevEnvironment.DEV_ENV_1, DevEnvironment.DEV_ENV_2 -> FakeEnvironmentModule.create(devEnvironment)
-    }
-    val component = DaggerApplicationComponent.builder()
-        .environmentModule(environmentModule)
-        .build()
-    val windowTitle = when (devEnvironment) {
-        DevEnvironment.NORMAL -> "TMApp"
-        DevEnvironment.DEV_ENV_1 -> "TMApp — DevEnv1"
-        DevEnvironment.DEV_ENV_2 -> "TMApp — DevEnv2"
-    }
+internal fun launchTMApp(component: ApplicationGraph, windowTitle: String) {
     application {
         val appIcon = painterResource(Res.drawable.tmapp_app_icon)
         Window(
@@ -515,6 +497,13 @@ fun main(args: Array<String>) {
             BudgetValueTheme.Apply { Workspace(component) }
         }
     }
+}
+
+fun main() {
+    val component = DaggerApplicationComponent.builder()
+        .environmentModule(EnvironmentModule.real())
+        .build()
+    launchTMApp(component, "TMApp")
 }
 
 @Composable

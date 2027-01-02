@@ -14,15 +14,17 @@ import tmapp.environment.HttpClientWrapperImpl
 
 @Singleton
 @Component(modules = [ApplicationModule::class, EnvironmentModule::class])
-internal interface ApplicationComponent {
-    fun broadStatusTab(): BroadStatusTab
-    fun jobSearchTab(): JobSearchTab
-
+internal interface ApplicationComponent : ApplicationGraph {
     @Component.Builder
     interface Builder {
         fun environmentModule(module: EnvironmentModule): Builder
         fun build(): ApplicationComponent
     }
+}
+
+internal interface ApplicationGraph {
+    fun broadStatusTab(): BroadStatusTab
+    fun jobSearchTab(): JobSearchTab
 }
 
 @Module
