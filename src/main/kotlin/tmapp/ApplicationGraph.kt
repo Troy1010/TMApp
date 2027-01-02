@@ -26,6 +26,7 @@ internal interface ApplicationGraph {
     fun broadStatusTab(): BroadStatusTab
     fun jobSearchTab(): JobSearchTab
     fun gmailSettingsScreen(): GmailSettingsScreen
+    fun miscTab(): MiscTab
 }
 
 @Module

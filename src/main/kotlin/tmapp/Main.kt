@@ -65,6 +65,7 @@ internal class BroadStatusTab @Inject constructor(
     private var calendarScan by mutableStateOf<CalendarEventScan?>(null)
     private var calendarBusy by mutableStateOf(false)
     private var lastCalendarCheckAt by mutableStateOf(initialNotifications.lastCalendarCheckAt)
+    private var ignoredCalendarEventKeys by mutableStateOf(notifications.ignoredCalendarEvents.map { it.event.key }.toSet())
     private var roverBusy by mutableStateOf(false)
     private var roverUnreadCount by mutableStateOf(initialNotifications.roverUnreadCount)
     private var roverCheckError by mutableStateOf<String?>(null)
@@ -76,6 +77,7 @@ internal class BroadStatusTab @Inject constructor(
         val scope = rememberCoroutineScope()
         LaunchedEffect(refreshKey) {
             loadError = false
+            ignoredCalendarEventKeys = notifications.ignoredCalendarEvents.map { it.event.key }.toSet()
             runCatching { withContext(Dispatchers.IO) { service.loadAppliedListings() } }
                 .onSuccess { appliedListings = it }
                 .onFailure { loadError = true }
@@ -179,6 +181,8 @@ internal class BroadStatusTab @Inject constructor(
             }
 
             BroadStatusCard("Upcoming calendar events", verticalSpacing = 10.dp) {
+                val allCalendarEvents = calendarScan?.events.orEmpty()
+                val visibleCalendarEvents = allCalendarEvents.filterNot { it.key in ignoredCalendarEventKeys }
                 val lastCalendarCheckText = lastCalendarCheckAt?.let {
                     java.time.Instant.ofEpochMilli(it).atZone(java.time.ZoneId.systemDefault())
                         .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy h:mm a"))
@@ -186,9 +190,10 @@ internal class BroadStatusTab @Inject constructor(
                 val calendarSummary = when {
                     calendarBusy -> "Checking Google Calendar…"
                     calendarScan == null -> "Calendar hasn't been checked yet."
-                    calendarScan?.events?.isNotEmpty() == true ->
-                        "${calendarScan?.events?.size} upcoming event${if (calendarScan?.events?.size == 1) "" else "s"}"
+                    visibleCalendarEvents.isNotEmpty() ->
+                        "${visibleCalendarEvents.size} upcoming event${if (visibleCalendarEvents.size == 1) "" else "s"}"
                     calendarScan?.warning != null -> calendarScan?.warning.orEmpty()
+                    allCalendarEvents.isNotEmpty() -> "No unignored events in the next 7 days."
                     else -> "No upcoming events in the next 7 days."
                 }
                 val calendarSetupRequired = calendarScan?.warning ==
@@ -217,13 +222,13 @@ internal class BroadStatusTab @Inject constructor(
                         }
                     }
                 }
-                if (calendarScan?.events?.isNotEmpty() == true) {
+                if (allCalendarEvents.isNotEmpty()) {
                     calendarScan?.warning?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                calendarScan?.events?.forEach { event ->
+                visibleCalendarEvents.forEach { event ->
                     HorizontalDivider()
                     Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.Top) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -240,6 +245,13 @@ internal class BroadStatusTab @Inject constructor(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Spacer(Modifier.width(8.dp))
+                        DisableSelection {
+                            TextButton(onClick = {
+                                notifications.ignoreCalendarEvent(event)
+                                ignoredCalendarEventKeys = ignoredCalendarEventKeys + event.key
+                            }) { Text("Ignore") }
+                        }
                     }
                 }
             }
@@ -421,9 +433,10 @@ private fun responseCountLabel(count: Int): String = when (count) {
     else -> "$count responses"
 }
 
-private fun formatCalendarEventTime(event: UpcomingCalendarEvent): String {
+internal fun formatCalendarEventTime(event: UpcomingCalendarEvent): String {
     val pattern = if (event.isAllDay) "EEE, MMM d · 'all day'" else "EEE, MMM d · h:mm a"
-    return event.startsAt.atZone(java.time.ZoneId.systemDefault())
+    return java.time.Instant.ofEpochMilli(event.startsAtEpochMillis)
+        .atZone(java.time.ZoneId.systemDefault())
         .format(java.time.format.DateTimeFormatter.ofPattern(pattern))
 }
 
@@ -508,8 +521,9 @@ private fun AppliedReminderLine(reminder: AppliedTaskReminder, timing: String, t
 private fun Workspace(component: ApplicationGraph) {
     val broadStatusTab = remember(component) { component.broadStatusTab() }
     val jobSearchTab = remember(component) { component.jobSearchTab() }
+    val miscTab = remember(component) { component.miscTab() }
     val gmailSettingsScreen = remember(component) { component.gmailSettingsScreen() }
-    val tasks = remember(broadStatusTab, jobSearchTab) { listOf(broadStatusTab, jobSearchTab) }
+    val tasks = remember(broadStatusTab, jobSearchTab, miscTab) { listOf(broadStatusTab, jobSearchTab, miscTab) }
     broadStatusTab.KeepReplyChecksRunning()
     val preferences = remember { Preferences.userNodeForPackage(TaskTab::class.java) }
     val savedTitle = preferences.get("selectedTaskTab", tasks.first().title)

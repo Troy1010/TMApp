@@ -9,12 +9,21 @@ import java.time.ZoneId
 import javax.inject.Inject
 
 internal data class UpcomingCalendarEvent(
+    val id: String,
+    val calendarId: String,
     val accountEmail: String,
     val calendarName: String,
     val summary: String,
-    val startsAt: Instant,
+    val startsAtEpochMillis: Long,
     val isAllDay: Boolean,
     val location: String
+) {
+    val key: String get() = "$accountEmail|$calendarId|$id"
+}
+
+internal data class IgnoredCalendarEvent(
+    val event: UpcomingCalendarEvent,
+    val ignoredAt: Long
 )
 
 internal data class CalendarEventScan(
@@ -74,7 +83,7 @@ internal class GoogleCalendarService @Inject constructor(
                 runCatching {
                     JsonParser.parseString(gmail.fetchCalendarEventsJson(accountEmail, calendar.id, query)).asJsonObject
                         .getAsJsonArray("items")
-                        ?.mapNotNull { item -> parseEvent(accountEmail, calendar.name, item.asJsonObject) }
+                        ?.mapNotNull { item -> parseEvent(accountEmail, calendar, item.asJsonObject) }
                         .orEmpty()
                 }.onSuccess(events::addAll)
                     .onFailure {
@@ -83,14 +92,14 @@ internal class GoogleCalendarService @Inject constructor(
             }
         }
         return CalendarEventScan(
-            events.sortedBy { it.startsAt },
+            events.sortedBy { it.startsAtEpochMillis },
             warnings.takeIf { it.isNotEmpty() }?.joinToString("\n")
         )
     }
 
     private data class CalendarReference(val id: String, val name: String)
 
-    private fun parseEvent(accountEmail: String, calendarName: String, item: JsonObject): UpcomingCalendarEvent? {
+    private fun parseEvent(accountEmail: String, calendar: CalendarReference, item: JsonObject): UpcomingCalendarEvent? {
         if (item.get("status")?.asString == "cancelled") return null
         val start = item.getAsJsonObject("start") ?: return null
         val dateTime = start.get("dateTime")?.takeUnless { it.isJsonNull }?.asString
@@ -101,11 +110,14 @@ internal class GoogleCalendarService @Inject constructor(
             allDayDate != null -> LocalDate.parse(allDayDate).atStartOfDay(ZoneId.systemDefault()).toInstant()
             else -> return null
         }
+        val id = item.get("id")?.takeUnless { it.isJsonNull }?.asString ?: return null
         return UpcomingCalendarEvent(
+            id = id,
+            calendarId = calendar.id,
             accountEmail = accountEmail,
-            calendarName = calendarName,
+            calendarName = calendar.name,
             summary = item.get("summary")?.takeUnless { it.isJsonNull }?.asString?.ifBlank { null } ?: "Untitled event",
-            startsAt = startsAt,
+            startsAtEpochMillis = startsAt.toEpochMilli(),
             isAllDay = allDay,
             location = item.get("location")?.takeUnless { it.isJsonNull }?.asString.orEmpty()
         )

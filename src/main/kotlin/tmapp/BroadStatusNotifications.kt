@@ -19,6 +19,7 @@ internal interface BroadStatusNotifications {
     val initialState: BroadStatusNotificationState
     val gmailAccounts: List<String>
     val calendarAuthorizedAccounts: List<String>
+    val ignoredCalendarEvents: List<IgnoredCalendarEvent>
     val gmailConnected: Boolean
     val replyCheckPending: Boolean
     val calendarCheckPending: Boolean
@@ -30,6 +31,8 @@ internal interface BroadStatusNotifications {
     fun findUpcomingCalendarEvents(): CalendarEventScan
     fun markCalendarCheckPending()
     fun saveCalendarCheck(checkedAt: Long)
+    fun ignoreCalendarEvent(event: UpcomingCalendarEvent)
+    fun unignoreCalendarEvent(eventKey: String)
     suspend fun checkRoverNotifications(): Int
     fun saveReplyCheck(checkedAt: Long, responseCount: Int)
     fun saveRoverCheck(checkedAt: Long, unreadCount: Int?)
@@ -43,6 +46,7 @@ internal class BroadStatusNotificationService @Inject constructor(
 ) : BroadStatusNotifications {
     override val gmailAccounts: List<String> get() = gmail.connectedAccounts
     override val calendarAuthorizedAccounts: List<String> get() = gmail.calendarAuthorizedAccounts
+    override val ignoredCalendarEvents: List<IgnoredCalendarEvent> get() = readIgnoredCalendarEvents()
     override val gmailConnected: Boolean get() = gmail.isConnected
     override val replyCheckPending: Boolean
         get() = preferences.getInt(GMAIL_REPLY_COUNT_KEY, UNKNOWN_REPLY_COUNT) == UNKNOWN_REPLY_COUNT
@@ -70,6 +74,16 @@ internal class BroadStatusNotificationService @Inject constructor(
         preferences.putLong(LAST_CALENDAR_CHECK_KEY, checkedAt)
         preferences.putInt(CALENDAR_CHECK_PENDING_KEY, 0)
     }
+    override fun ignoreCalendarEvent(event: UpcomingCalendarEvent) {
+        val updated = readIgnoredCalendarEvents().filterNot { it.event.key == event.key } +
+            IgnoredCalendarEvent(event, System.currentTimeMillis())
+        preferences.put(IGNORED_CALENDAR_EVENTS_KEY, com.google.gson.Gson().toJson(updated))
+    }
+    override fun unignoreCalendarEvent(eventKey: String) {
+        val updated = readIgnoredCalendarEvents().filterNot { it.event.key == eventKey }
+        if (updated.isEmpty()) preferences.remove(IGNORED_CALENDAR_EVENTS_KEY)
+        else preferences.put(IGNORED_CALENDAR_EVENTS_KEY, com.google.gson.Gson().toJson(updated))
+    }
     override suspend fun checkRoverNotifications(): Int = rover.checkUnreadNotifications()
 
     override fun saveReplyCheck(checkedAt: Long, responseCount: Int) {
@@ -81,11 +95,17 @@ internal class BroadStatusNotificationService @Inject constructor(
         preferences.putLong(ROVER_LAST_CHECK_KEY, checkedAt)
         unreadCount?.let { preferences.putInt(ROVER_UNREAD_COUNT_KEY, it) }
     }
+
+    private fun readIgnoredCalendarEvents(): List<IgnoredCalendarEvent> = runCatching {
+        val raw = preferences.get(IGNORED_CALENDAR_EVENTS_KEY, null) ?: return@runCatching emptyList()
+        com.google.gson.Gson().fromJson(raw, Array<IgnoredCalendarEvent>::class.java)?.toList().orEmpty()
+    }.getOrDefault(emptyList())
 }
 
 internal const val LAST_REPLY_CHECK_KEY = "gmailLastReplyCheckAt"
 internal const val LAST_CALENDAR_CHECK_KEY = "calendarLastCheckAt"
 internal const val CALENDAR_CHECK_PENDING_KEY = "calendarCheckPending"
+internal const val IGNORED_CALENDAR_EVENTS_KEY = "ignoredCalendarEvents"
 internal const val GMAIL_REPLY_COUNT_KEY = "gmailLastReplyCount"
 internal const val UNKNOWN_REPLY_COUNT = -2
 internal const val FAILED_REPLY_CHECK = -1
