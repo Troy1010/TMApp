@@ -283,27 +283,47 @@ internal class BroadStatusTab(private val notifications: BroadStatusNotification
                 }
             }
 
-            BroadStatusCard("Applied tasks") {
-                when {
-                    loadError -> Text("Couldn't load the Applied task list.", color = MaterialTheme.colorScheme.error)
-                    appliedListings == null -> Text("Checking Applied tasks…", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    appliedListings.isNullOrEmpty() -> Text("No applied listings yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    dueNow.isNotEmpty() || overdue.isNotEmpty() -> {
-                        Text("${dueNow.size + overdue.size} task${if (dueNow.size + overdue.size == 1) "" else "s"} need attention")
-                        dueNow.forEach { AppliedReminderLine(it, "Due today", Color(0xFFFFD54F)) }
-                        overdue.forEach {
-                            val days = ChronoUnit.DAYS.between(it.dueEnd, today)
-                            AppliedReminderLine(it, "$days day${if (days == 1L) "" else "s"} overdue", Color(0xFFEF5350))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = androidx.compose.ui.Alignment.Top) {
+                BroadStatusCard("Applied tasks", modifier = Modifier.weight(2f)) {
+                    when {
+                        loadError -> Text("Couldn't load the Applied task list.", color = MaterialTheme.colorScheme.error)
+                        appliedListings == null -> Text("Checking Applied tasks…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        appliedListings.isNullOrEmpty() -> Text("No applied listings yet.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        dueNow.isNotEmpty() || overdue.isNotEmpty() -> {
+                            Text("${dueNow.size + overdue.size} task${if (dueNow.size + overdue.size == 1) "" else "s"} need attention")
+                            dueNow.forEach { AppliedReminderLine(it, "Due today", Color(0xFFFFD54F)) }
+                            overdue.forEach {
+                                val days = ChronoUnit.DAYS.between(it.dueEnd, today)
+                                AppliedReminderLine(it, "$days day${if (days == 1L) "" else "s"} overdue", Color(0xFFEF5350))
+                            }
                         }
-                    }
-                    upcoming.isNotEmpty() -> {
-                        val nextDate = upcoming.first().dueStart
-                        upcoming.filter { it.dueStart == nextDate }.forEach {
-                            val days = ChronoUnit.DAYS.between(today, it.dueStart)
-                            AppliedReminderLine(it, "In $days day${if (days == 1L) "" else "s"}", Color(0xFFB0B0B0))
+                        upcoming.isNotEmpty() -> {
+                            val nextDate = upcoming.first().dueStart
+                            upcoming.filter { it.dueStart == nextDate }.forEach {
+                                val days = ChronoUnit.DAYS.between(today, it.dueStart)
+                                AppliedReminderLine(it, "In $days day${if (days == 1L) "" else "s"}", Color(0xFFB0B0B0))
+                            }
                         }
+                        else -> Text("Nothing to do in Applied right now.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    else -> Text("Nothing to do in Applied right now.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                BroadStatusCard("Application Target (3-5)", modifier = Modifier.weight(1f)) {
+                    val applicationsToday = appliedListings.orEmpty().count { listing ->
+                        java.time.Instant.ofEpochMilli(listing.appliedAt)
+                            .atZone(java.time.ZoneId.systemDefault()).toLocalDate() == today
+                    }
+                    val countColor = when {
+                        loadError || appliedListings == null -> MaterialTheme.colorScheme.onSurfaceVariant
+                        applicationsToday < 3 -> Color(0xFFE57373)
+                        else -> Color(0xFF81C784)
+                    }
+                    Text(
+                        if (loadError || appliedListings == null) "—" else applicationsToday.toString(),
+                        modifier = Modifier.fillMaxWidth(),
+                        style = MaterialTheme.typography.displayLarge,
+                        color = countColor,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
                 }
             }
         }
@@ -493,9 +513,10 @@ fun main(args: Array<String>) {
 private fun BroadStatusCard(
     title: String,
     verticalSpacing: androidx.compose.ui.unit.Dp = 8.dp,
+    modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Box(Modifier.fillMaxWidth().padding(top = 20.dp)) {
+    Box(modifier.fillMaxWidth().padding(top = 20.dp)) {
         Card(
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
