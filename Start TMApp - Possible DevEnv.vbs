@@ -1,5 +1,5 @@
 Option Explicit
-Dim shell, fs, root, javaHome, javaw, command, result, q, jar, log, envFile, envValue, envArgument, envReader
+Dim shell, fs, root, javaHome, javaw, command, result, q, jar, log, envFile, envValue, envArgument, envReader, envText, settingLines, envLine, equalsAt, settingName
 Set shell = CreateObject("WScript.Shell")
 Set fs = CreateObject("Scripting.FileSystemObject")
 q = Chr(34)
@@ -9,11 +9,29 @@ envValue = "Normal"
 envFile = root & "\settings.devenv.txt"
 If fs.FileExists(envFile) Then
     Set envReader = fs.OpenTextFile(envFile, 1, False)
-    envValue = Trim(envReader.ReadAll)
+    envText = envReader.ReadAll
     envReader.Close
+    settingLines = Split(Replace(envText, vbCr, ""), vbLf)
+    For Each envLine In settingLines
+        envLine = Trim(envLine)
+        If Len(envLine) > 0 And Left(envLine, 1) <> "#" Then
+            equalsAt = InStr(1, envLine, "=", vbBinaryCompare)
+            If equalsAt > 0 Then
+                settingName = Trim(Left(envLine, equalsAt - 1))
+                If LCase(settingName) = "launchmode" Then
+                    envValue = Trim(Mid(envLine, equalsAt + 1))
+                    If Len(envValue) >= 2 Then
+                        If Left(envValue, 1) = """" And Right(envValue, 1) = """" Then
+                            envValue = Mid(envValue, 2, Len(envValue) - 2)
+                        End If
+                    End If
+                End If
+            End If
+        End If
+    Next
 Else
     Set envReader = fs.CreateTextFile(envFile, True)
-    envReader.Write "Normal"
+    envReader.Write "# Possible launchMode values are listed in DevEnvList.txt." & vbCrLf & "launchMode = ""Normal"""
     envReader.Close
 End If
 envArgument = ""
