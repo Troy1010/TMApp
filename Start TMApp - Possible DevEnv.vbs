@@ -13,7 +13,8 @@ If fs.FileExists(envFile) Then
     envReader.Close
 End If
 envArgument = ""
-If envValue = "1" Then envArgument = " --fake-notifications"
+If envValue = "1" Then envArgument = " --dev-env-1"
+If envValue = "2" Then envArgument = " --dev-env-2"
 javaHome = shell.ExpandEnvironmentStrings("%JAVA_HOME%")
 If Not fs.FileExists(javaHome & "\bin\javac.exe") Then
     javaHome = "C:\Program Files\Android\Android Studio\jbr"

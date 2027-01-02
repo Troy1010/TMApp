@@ -31,9 +31,14 @@ internal interface BroadStatusNotifications {
 }
 
 internal object BroadStatusNotificationsFactory {
-    fun create(useSampleData: Boolean): BroadStatusNotifications =
-        if (useSampleData) SampleBroadStatusNotifications() else LiveBroadStatusNotifications()
+    fun create(devEnvironment: DevEnvironment): BroadStatusNotifications = when (devEnvironment) {
+        DevEnvironment.NORMAL -> LiveBroadStatusNotifications()
+        DevEnvironment.DEV_ENV_1 -> SampleBroadStatusNotifications(useRealRoverCheck = false)
+        DevEnvironment.DEV_ENV_2 -> SampleBroadStatusNotifications(useRealRoverCheck = true)
+    }
 }
+
+internal enum class DevEnvironment { NORMAL, DEV_ENV_1, DEV_ENV_2 }
 
 private class LiveBroadStatusNotifications : BroadStatusNotifications {
     private val gmail = GmailService()
@@ -72,8 +77,11 @@ private class LiveBroadStatusNotifications : BroadStatusNotifications {
     }
 }
 
-private class SampleBroadStatusNotifications : BroadStatusNotifications {
+private class SampleBroadStatusNotifications(
+    private val useRealRoverCheck: Boolean
+) : BroadStatusNotifications {
     private val sampleTime = System.currentTimeMillis()
+    private val rover = if (useRealRoverCheck) RoverAppService() else null
     override val gmailConnected = true
     override val initialState = BroadStatusNotificationState(
         gmailConnected = true,
@@ -86,8 +94,9 @@ private class SampleBroadStatusNotifications : BroadStatusNotifications {
         emailResponses = sampleResponses(sampleTime),
         savedReplyCount = 2,
         lastReplyCheckAt = sampleTime,
-        roverUnreadCount = 3,
-        lastRoverCheckAt = sampleTime
+        roverUnreadCount = if (useRealRoverCheck) null else 3,
+        // Keep the sample timestamp stale so startup exercises the automatic Rover check path.
+        lastRoverCheckAt = sampleTime - ROVER_CHECK_INTERVAL_MS - 1L
     )
 
     override suspend fun connectGmail() = Unit
@@ -97,6 +106,7 @@ private class SampleBroadStatusNotifications : BroadStatusNotifications {
     }
 
     override suspend fun checkRoverNotifications(): Int {
+        rover?.let { return it.checkUnreadNotifications() }
         delay(250)
         return 3
     }
@@ -156,3 +166,4 @@ internal const val UNKNOWN_REPLY_COUNT = -2
 internal const val FAILED_REPLY_CHECK = -1
 private const val ROVER_UNREAD_COUNT_KEY = "roverUnreadNotificationCount"
 private const val ROVER_LAST_CHECK_KEY = "roverLastNotificationCheckAt"
+private const val ROVER_CHECK_INTERVAL_MS = 3 * 60 * 60 * 1000L

@@ -492,9 +492,17 @@ private fun Workspace(notifications: BroadStatusNotifications) {
 }
 
 fun main(args: Array<String>) {
-    val useSampleNotifications = args.any { it.equals("--fake-notifications", ignoreCase = true) }
-    val notifications = BroadStatusNotificationsFactory.create(useSampleNotifications)
-    val windowTitle = if (useSampleNotifications) "TMApp — Fake Notifications" else "TMApp"
+    val devEnvironment = when {
+        args.any { it.equals("--dev-env-2", ignoreCase = true) } -> DevEnvironment.DEV_ENV_2
+        args.any { it.equals("--dev-env-1", ignoreCase = true) || it.equals("--fake-notifications", ignoreCase = true) } -> DevEnvironment.DEV_ENV_1
+        else -> DevEnvironment.NORMAL
+    }
+    val notifications = BroadStatusNotificationsFactory.create(devEnvironment)
+    val windowTitle = when (devEnvironment) {
+        DevEnvironment.NORMAL -> "TMApp"
+        DevEnvironment.DEV_ENV_1 -> "TMApp — DevEnv1"
+        DevEnvironment.DEV_ENV_2 -> "TMApp — DevEnv2"
+    }
     application {
         val appIcon = painterResource(Res.drawable.tmapp_app_icon)
         Window(
