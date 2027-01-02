@@ -21,7 +21,6 @@ internal class FakeEnvironmentModule private constructor(
             val gmail = GmailService(
                 client = FakeGmailHttpClient.create(),
                 preferences = preferences,
-                clientIdOverride = FakeGmailHttpClient.CLIENT_ID,
                 httpServerFactory = FakeHttpServerFactory()
             )
             return FakeEnvironmentModule(preferences, rover, gmail)

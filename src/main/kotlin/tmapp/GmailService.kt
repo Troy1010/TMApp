@@ -45,7 +45,6 @@ data class JobEmailResponse(
 class GmailService internal constructor(
     private val client: HttpClientWrapper,
     private val preferences: PreferencesWrapper,
-    clientIdOverride: String? = null,
     private val httpServerFactory: (InetSocketAddress, Int) -> HttpServerWrapper = HttpServerWrapperImpl::create
 ) {
     constructor() : this(
@@ -56,9 +55,8 @@ class GmailService internal constructor(
     @Volatile private var accessToken: String? = null
     @Volatile private var accessTokenExpiresAt = 0L
 
-    private val gmailSettings = if (clientIdOverride == null) readGmailSettings() else emptyMap()
-    private val clientIdFromFile: String? = clientIdOverride?.trim()?.takeIf { it.isNotEmpty() }
-        ?: gmailSettings[GMAIL_CLIENT_ID_KEY]?.trim()?.takeIf { it.isNotEmpty() }
+    private val gmailSettings = readGmailSettings()
+    private val clientIdFromFile: String? = gmailSettings[GMAIL_CLIENT_ID_KEY]?.trim()?.takeIf { it.isNotEmpty() }
     val hasClientId: Boolean get() = clientIdFromFile != null
     private val clientSecret: String? = gmailSettings[GMAIL_CLIENT_SECRET_KEY]?.trim()?.takeIf { it.isNotEmpty() }
 

@@ -10,8 +10,6 @@ internal class FakeHttpClientWrapper(
 
 /** Fake HTTP responses used by DevEnvs that exercise GmailService without contacting Google. */
 internal object FakeGmailHttpClient {
-    const val CLIENT_ID = "fake-client.apps.googleusercontent.com"
-
     fun create(): HttpClientWrapper = FakeHttpClientWrapper(::respond)
 
     private fun respond(request: HttpRequest): HttpResponseWrapper {
