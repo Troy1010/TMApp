@@ -15,6 +15,7 @@ internal object FakeGmailHttpClient {
     private fun respond(request: HttpRequest): HttpResponseWrapper {
         val responseBody = when (request.uri().path) {
             "/token" -> """{"access_token":"fake-access-token","expires_in":3600}"""
+            "/gmail/v1/users/me/profile" -> """{"emailAddress":"fake-inbox@example.test"}"""
             "/gmail/v1/users/me/messages" -> """{"messages":[{"id":"fake-message-1","threadId":"fake-thread-1"},{"id":"fake-message-2","threadId":"fake-thread-2"}]}"""
             "/gmail/v1/users/me/threads/fake-thread-1" -> fakeGmailThread(
                 id = "fake-message-1",

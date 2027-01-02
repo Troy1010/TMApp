@@ -34,11 +34,17 @@ import tmapp.environment.PreferencesWrapperImpl
 data class JobEmailResponse(
     val messageId: String,
     val threadId: String,
+    val accountEmail: String,
     val job: Job,
     val sender: String,
     val subject: String,
     val receivedAt: Long,
     val snippet: String
+)
+
+data class GmailReplyScan(
+    val responses: List<JobEmailResponse>,
+    val warnings: List<String>
 )
 
 /** Gmail integration is read-only and uses a local installed-app OAuth flow. */
@@ -52,8 +58,8 @@ class GmailService internal constructor(
         PreferencesWrapperImpl(Preferences.userNodeForPackage(GmailService::class.java))
     )
 
-    @Volatile private var accessToken: String? = null
-    @Volatile private var accessTokenExpiresAt = 0L
+    private data class CachedAccessToken(val value: String, val expiresAt: Long)
+    private val accessTokens = mutableMapOf<String, CachedAccessToken>()
 
     private val gmailSettings = readGmailSettings()
     private val clientIdFromFile: String? = gmailSettings[GMAIL_CLIENT_ID_KEY]?.trim()?.takeIf { it.isNotEmpty() }
@@ -75,15 +81,22 @@ class GmailService internal constructor(
             }
         }.toMap()
     }.getOrDefault(emptyMap())
-    val isConnected: Boolean get() = !preferences.get(GMAIL_REFRESH_TOKEN_KEY, null).isNullOrBlank()
+    val connectedAccounts: List<String>
+        get() = readConnectedAccountEmails() + if (!preferences.get(GMAIL_REFRESH_TOKEN_KEY, null).isNullOrBlank()) {
+            listOf(LEGACY_GMAIL_ACCOUNT)
+        } else emptyList()
+    val isConnected: Boolean get() = connectedAccounts.isNotEmpty()
 
-    fun disconnect() {
-        preferences.remove(GMAIL_REFRESH_TOKEN_KEY)
-        accessToken = null
-        accessTokenExpiresAt = 0L
+    fun disconnect(accountEmail: String) {
+        if (accountEmail == LEGACY_GMAIL_ACCOUNT) {
+            preferences.remove(GMAIL_REFRESH_TOKEN_KEY)
+            return
+        }
+        preferences.remove(gmailRefreshTokenPreferenceKey(accountEmail))
+        writeConnectedAccountEmails(readConnectedAccountEmails().filterNot { it.equals(accountEmail, ignoreCase = true) })
     }
 
-    fun connect() {
+    fun connect(): String {
         val clientId = clientIdFromFile
             ?: error("Add TMAPP_GMAIL_CLIENT_ID to gmail-client-secret.env, then restart TMApp.")
         require(clientId.trim().endsWith(".apps.googleusercontent.com")) {
@@ -124,7 +137,7 @@ class GmailService internal constructor(
                 "response_type" to "code",
                 "scope" to GMAIL_READONLY_SCOPE,
                 "access_type" to "offline",
-                "prompt" to "consent",
+                "prompt" to "consent select_account",
                 "state" to state,
                 "code_challenge" to challenge,
                 "code_challenge_method" to "S256"
@@ -144,18 +157,48 @@ class GmailService internal constructor(
             val root = JsonParser.parseString(tokenResponse).asJsonObject
             val refresh = root.get("refresh_token")?.takeUnless { it.isJsonNull }?.asString
                 ?: error("Google didn't return a refresh token. Try connecting again and accept read-only access.")
-            preferences.put(GMAIL_REFRESH_TOKEN_KEY, refresh)
-            saveAccessToken(root)
+            saveAccessToken(refresh, root)
+            val accountEmail = fetchAccountEmail(refresh)
+            saveAccountRefreshToken(accountEmail, refresh)
+            return accountEmail
         } finally {
             server.stop(0)
         }
     }
 
-    fun findReplies(appliedListings: List<AppliedListing>): List<JobEmailResponse> {
+    fun findReplies(appliedListings: List<AppliedListing>): GmailReplyScan {
         require(isConnected) { "Connect Gmail before scanning for job replies." }
-        if (appliedListings.isEmpty()) return emptyList()
         val responses = mutableListOf<JobEmailResponse>()
         val seenMessages = mutableSetOf<String>()
+        val warnings = mutableListOf<String>()
+        val storedAccounts = readStoredAccounts()
+        if (storedAccounts.isEmpty()) error("No connected Gmail account tokens were found.")
+        var legacyAccountMigrated = false
+        storedAccounts.forEach { (storedEmail, refreshToken) ->
+            try {
+                val accountEmail = if (storedEmail == LEGACY_GMAIL_ACCOUNT) {
+                    fetchAccountEmail(refreshToken).also {
+                        saveAccountRefreshToken(it, refreshToken)
+                        legacyAccountMigrated = true
+                    }
+                } else storedEmail
+                findRepliesForAccount(accountEmail, refreshToken, appliedListings, seenMessages, responses)
+            } catch (e: Exception) {
+                warnings += "Could not check $storedEmail: ${e.message ?: "Gmail check failed."}"
+            }
+        }
+        if (legacyAccountMigrated) preferences.remove(GMAIL_REFRESH_TOKEN_KEY)
+        if (warnings.size == storedAccounts.size) error(warnings.joinToString("\n"))
+        return GmailReplyScan(responses.sortedByDescending { it.receivedAt }, warnings)
+    }
+
+    private fun findRepliesForAccount(
+        accountEmail: String,
+        refreshToken: String,
+        appliedListings: List<AppliedListing>,
+        seenMessages: MutableSet<String>,
+        responses: MutableList<JobEmailResponse>
+    ) {
         appliedListings.forEach { listing ->
             val terms = listOf(listing.job.company, listing.job.title)
                 .map(String::trim).filter { it.length >= 3 }.distinct()
@@ -164,18 +207,19 @@ class GmailService internal constructor(
             val afterDate = appliedDate.minusDays(1).format(DateTimeFormatter.ofPattern("yyyy/MM/dd"))
             val alternatives = terms.joinToString(" ") { "\"${it.replace("\"", "\\\"")}\"" }
             val query = "after:$afterDate -in:sent {$alternatives}"
-            val listed = JsonParser.parseString(apiGet(
+            val listed = JsonParser.parseString(apiGet(refreshToken,
                 "/gmail/v1/users/me/messages",
                 mapOf("q" to query, "maxResults" to "10")
             )).asJsonObject.getAsJsonArray("messages") ?: return@forEach
 
             listed.forEach { messageRef ->
                 val threadId = messageRef.asJsonObject.get("threadId")?.asString ?: return@forEach
-                val thread = JsonParser.parseString(apiGet("/gmail/v1/users/me/threads/$threadId", mapOf("format" to "full"))).asJsonObject
+                val thread = JsonParser.parseString(apiGet(refreshToken, "/gmail/v1/users/me/threads/$threadId", mapOf("format" to "full"))).asJsonObject
                 thread.getAsJsonArray("messages")?.forEach messageLoop@{ messageElement ->
                     val message = messageElement.asJsonObject
                     val messageId = message.get("id")?.asString ?: return@messageLoop
-                    if (messageId in seenMessages) return@messageLoop
+                    val accountMessageId = "$accountEmail:$messageId"
+                    if (accountMessageId in seenMessages) return@messageLoop
                     val labels = message.getAsJsonArray("labelIds")?.map { it.asString }.orEmpty()
                     if ("SENT" in labels || "DRAFT" in labels) return@messageLoop
                     val receivedAt = message.get("internalDate")?.asString?.toLongOrNull() ?: return@messageLoop
@@ -188,26 +232,25 @@ class GmailService internal constructor(
                     val subject = header("Subject").ifBlank { "(no subject)" }
                     val snippet = message.get("snippet")?.asString.orEmpty()
                     if (sender.isBlank()) return@messageLoop
-                    seenMessages += messageId
-                    responses += JobEmailResponse(messageId, threadId, listing.job, sender, subject, receivedAt, snippet)
+                    seenMessages += accountMessageId
+                    responses += JobEmailResponse(messageId, threadId, accountEmail, listing.job, sender, subject, receivedAt, snippet)
                 }
             }
         }
-        return responses.sortedByDescending { it.receivedAt }
     }
 
-    private fun apiGet(path: String, query: Map<String, String>): String {
-        val queryString = formEncode(query)
-        val uri = URI.create("https://gmail.googleapis.com$path?$queryString")
+    private fun apiGet(refreshToken: String, path: String, query: Map<String, String>): String {
+        val queryString = query.takeIf { it.isNotEmpty() }?.let { "?${formEncode(it)}" }.orEmpty()
+        val uri = URI.create("https://gmail.googleapis.com$path$queryString")
         var response = client.send(
             HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(30))
-                .header("Authorization", "Bearer ${validAccessToken()}").GET().build()
+                .header("Authorization", "Bearer ${validAccessToken(refreshToken)}").GET().build()
         )
         if (response.statusCode == 401) {
-            accessToken = null
+            accessTokens.remove(refreshToken)
             response = client.send(
                 HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(30))
-                    .header("Authorization", "Bearer ${validAccessToken()}").GET().build()
+                    .header("Authorization", "Bearer ${validAccessToken(refreshToken)}").GET().build()
             )
         }
         check(response.statusCode in 200..299) { "Gmail API returned ${response.statusCode}: ${response.body.take(400)}" }
@@ -215,10 +258,9 @@ class GmailService internal constructor(
     }
 
     @Synchronized
-    private fun validAccessToken(): String {
-        val cached = accessToken
-        if (!cached.isNullOrBlank() && System.currentTimeMillis() < accessTokenExpiresAt - 60_000) return cached
-        val refresh = preferences.get(GMAIL_REFRESH_TOKEN_KEY, null) ?: error("Gmail is not connected.")
+    private fun validAccessToken(refresh: String): String {
+        val cached = accessTokens[refresh]
+        if (cached != null && System.currentTimeMillis() < cached.expiresAt - 60_000) return cached.value
         val refreshParams = mutableMapOf(
             "client_id" to (clientIdFromFile ?: error("Add TMAPP_GMAIL_CLIENT_ID to gmail-client-secret.env, then restart TMApp.")),
             "refresh_token" to refresh,
@@ -226,14 +268,45 @@ class GmailService internal constructor(
         )
         clientSecret?.let { refreshParams["client_secret"] = it }
         val body = postForm(TOKEN_ENDPOINT, refreshParams)
-        saveAccessToken(JsonParser.parseString(body).asJsonObject)
-        return accessToken ?: error("Google didn't return an access token.")
+        saveAccessToken(refresh, JsonParser.parseString(body).asJsonObject)
+        return accessTokens[refresh]?.value ?: error("Google didn't return an access token.")
     }
 
-    private fun saveAccessToken(root: JsonObject) {
-        accessToken = root.get("access_token")?.asString ?: error("Google didn't return an access token.")
+    private fun saveAccessToken(refresh: String, root: JsonObject) {
+        val token = root.get("access_token")?.asString ?: error("Google didn't return an access token.")
         val seconds = root.get("expires_in")?.asLong ?: 3600L
-        accessTokenExpiresAt = System.currentTimeMillis() + seconds * 1000
+        accessTokens[refresh] = CachedAccessToken(token, System.currentTimeMillis() + seconds * 1000)
+    }
+
+    private fun fetchAccountEmail(refreshToken: String): String =
+        JsonParser.parseString(apiGet(refreshToken, "/gmail/v1/users/me/profile", emptyMap()))
+            .asJsonObject.get("emailAddress")?.asString?.trim()?.takeIf { it.isNotEmpty() }
+            ?: error("Google didn't return the connected Gmail address.")
+
+    private fun readStoredAccounts(): List<Pair<String, String>> {
+        val emails = readConnectedAccountEmails()
+        val accounts = emails.mapNotNull { email ->
+            preferences.get(gmailRefreshTokenPreferenceKey(email), null)?.let { email to it }
+        }.toMutableList()
+        val legacyToken = preferences.get(GMAIL_REFRESH_TOKEN_KEY, null)
+        if (!legacyToken.isNullOrBlank()) accounts += LEGACY_GMAIL_ACCOUNT to legacyToken
+        return accounts
+    }
+
+    private fun readConnectedAccountEmails(): List<String> = runCatching {
+        val raw = preferences.get(GMAIL_ACCOUNT_EMAILS_KEY, null) ?: return@runCatching emptyList()
+        JsonParser.parseString(raw).asJsonArray.mapNotNull { it.asString?.trim()?.takeIf(String::isNotEmpty) }
+    }.getOrDefault(emptyList())
+
+    private fun writeConnectedAccountEmails(emails: List<String>) {
+        if (emails.isEmpty()) preferences.remove(GMAIL_ACCOUNT_EMAILS_KEY)
+        else preferences.put(GMAIL_ACCOUNT_EMAILS_KEY, com.google.gson.Gson().toJson(emails.distinctBy { it.lowercase() }))
+    }
+
+    private fun saveAccountRefreshToken(email: String, refreshToken: String) {
+        val emails = readConnectedAccountEmails().filterNot { it.equals(email, ignoreCase = true) } + email
+        preferences.put(gmailRefreshTokenPreferenceKey(email), refreshToken)
+        writeConnectedAccountEmails(emails)
     }
 
     private fun postForm(url: String, values: Map<String, String>): String {
@@ -273,3 +346,10 @@ class GmailService internal constructor(
 }
 
 internal const val GMAIL_REFRESH_TOKEN_KEY = "gmailRefreshToken"
+internal const val GMAIL_ACCOUNT_EMAILS_KEY = "gmailAccountEmails"
+internal const val LEGACY_GMAIL_ACCOUNT = "Previously connected Gmail account"
+
+internal fun gmailRefreshTokenPreferenceKey(email: String): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(email.trim().lowercase().toByteArray(StandardCharsets.UTF_8))
+    return "gmailToken_${digest.joinToString("") { "%02x".format(it) }}"
+}

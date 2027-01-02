@@ -53,6 +53,7 @@ internal class BroadStatusTab @Inject constructor(
     private val initialNotifications = notifications.initialState
     private var appliedListings by mutableStateOf<List<AppliedListing>?>(null)
     private var loadError by mutableStateOf(false)
+    private var gmailAccounts by mutableStateOf(initialNotifications.gmailAccounts)
     private var gmailConnected by mutableStateOf(initialNotifications.gmailConnected)
     private var gmailBusy by mutableStateOf(false)
     private var gmailMessage by mutableStateOf<String?>(null)
@@ -113,14 +114,33 @@ internal class BroadStatusTab @Inject constructor(
                     gmailMessage = "Waiting for Google sign-in…"
                     scope.launch {
                         try {
-                            withContext(Dispatchers.IO) { notifications.connectGmail() }
-                            gmailConnected = true
-                            gmailMessage = "Gmail connected with read-only access."
+                            val connectedAccount = withContext(Dispatchers.IO) { notifications.connectGmail() }
+                            gmailAccounts = notifications.gmailAccounts
+                            gmailConnected = gmailAccounts.isNotEmpty()
+                            savedReplyCount = UNKNOWN_REPLY_COUNT
+                            notifications.saveReplyCheck(lastReplyCheckAt ?: 0L, UNKNOWN_REPLY_COUNT)
+                            emailScanComplete = false
+                            emailResponses = emptyList()
+                            gmailMessage = "$connectedAccount connected with read-only access."
                         } catch (e: Exception) {
                             gmailMessage = e.message ?: "Gmail connection failed."
                         } finally {
                             gmailBusy = false
                         }
+                    }
+                }
+                val disconnectGmail: (String) -> Unit = { accountEmail ->
+                    notifications.disconnectGmail(accountEmail)
+                    gmailAccounts = notifications.gmailAccounts
+                    gmailConnected = gmailAccounts.isNotEmpty()
+                    savedReplyCount = UNKNOWN_REPLY_COUNT
+                    notifications.saveReplyCheck(lastReplyCheckAt ?: 0L, UNKNOWN_REPLY_COUNT)
+                    emailScanComplete = false
+                    emailResponses = emptyList()
+                    if (!gmailConnected) {
+                        gmailMessage = "All Gmail accounts disconnected."
+                    } else {
+                        gmailMessage = "$accountEmail disconnected."
                     }
                 }
                 val lastCheckText = lastReplyCheckAt?.let {
@@ -140,6 +160,7 @@ internal class BroadStatusTab @Inject constructor(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
+                                GmailConnectedAccountRows(gmailAccounts, gmailBusy, disconnectGmail)
                                 gmailMessage?.let {
                                     Text(it, style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -148,21 +169,11 @@ internal class BroadStatusTab @Inject constructor(
                             Spacer(Modifier.width(16.dp))
                             Column(horizontalAlignment = androidx.compose.ui.Alignment.End,
                                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                if (gmailConnected) {
-                                    LastReplyCheckLabel(lastCheckText)
-                                    DisableSelection { TextButton(onClick = {
-                                        notifications.disconnectGmail()
-                                        gmailConnected = false
-                                        emailScanComplete = false
-                                        emailResponses = emptyList()
-                                        gmailMessage = "Gmail disconnected."
-                                    }, enabled = !gmailBusy) { Text("Disconnect") } }
-                                } else {
-                                    DisableSelection { Button(
-                                        enabled = !gmailBusy && initialNotifications.hasGmailClientId,
-                                        onClick = connectGmail
-                                    ) { Text(if (gmailBusy) "Connecting…" else "Connect Gmail") } }
-                                }
+                                if (gmailConnected) LastReplyCheckLabel(lastCheckText)
+                                DisableSelection { Button(
+                                    enabled = !gmailBusy && initialNotifications.hasGmailClientId,
+                                    onClick = connectGmail
+                                ) { Text(if (gmailBusy) "Waiting for Google…" else if (gmailConnected) "Add Gmail account" else "Connect Gmail") } }
                             }
                         }
                     } else {
@@ -175,6 +186,7 @@ internal class BroadStatusTab @Inject constructor(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            GmailConnectedAccountRows(gmailAccounts, gmailBusy, disconnectGmail)
                             gmailMessage?.let {
                                 Text(it, style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -184,20 +196,12 @@ internal class BroadStatusTab @Inject constructor(
                                     Column(horizontalAlignment = androidx.compose.ui.Alignment.End,
                                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         LastReplyCheckLabel(lastCheckText)
-                                        DisableSelection { TextButton(onClick = {
-                                            notifications.disconnectGmail()
-                                            gmailConnected = false
-                                            emailScanComplete = false
-                                            emailResponses = emptyList()
-                                            gmailMessage = "Gmail disconnected."
-                                        }, enabled = !gmailBusy) { Text("Disconnect") } }
                                     }
-                                } else {
-                                    DisableSelection { Button(
-                                        enabled = !gmailBusy && initialNotifications.hasGmailClientId,
-                                        onClick = connectGmail
-                                    ) { Text(if (gmailBusy) "Connecting…" else "Connect Gmail") } }
                                 }
+                                DisableSelection { Button(
+                                    enabled = !gmailBusy && initialNotifications.hasGmailClientId,
+                                    onClick = connectGmail
+                                ) { Text(if (gmailBusy) "Waiting for Google…" else if (gmailConnected) "Add Gmail account" else "Connect Gmail") } }
                             }
                         }
                     }
@@ -209,7 +213,7 @@ internal class BroadStatusTab @Inject constructor(
                                 HorizontalDivider()
                                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Text("${response.job.title} · ${response.job.company}", style = MaterialTheme.typography.labelLarge)
-                                    Text("${response.subject} — ${response.sender}", style = MaterialTheme.typography.bodyMedium)
+                                    Text("${response.subject} — ${response.sender} · ${response.accountEmail}", style = MaterialTheme.typography.bodyMedium)
                                     val received = java.time.Instant.ofEpochMilli(response.receivedAt)
                                         .atZone(java.time.ZoneId.systemDefault())
                                         .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy h:mm a"))
@@ -223,7 +227,9 @@ internal class BroadStatusTab @Inject constructor(
                                         DisableSelection { TextButton(onClick = {
                                             runCatching {
                                                 java.awt.Desktop.getDesktop().browse(
-                                                    java.net.URI.create("https://mail.google.com/mail/u/0/#all/${response.threadId}")
+                                                    java.net.URI.create(
+                                                        "https://mail.google.com/mail/?authuser=${java.net.URLEncoder.encode(response.accountEmail, java.nio.charset.StandardCharsets.UTF_8)}#all/${response.threadId}"
+                                                    )
                                                 )
                                             }
                                         }) { Text("Open in Gmail") } }
@@ -328,7 +334,8 @@ internal class BroadStatusTab @Inject constructor(
                 runRoverCheck()
             }
             while (isActive) {
-                gmailConnected = notifications.gmailConnected
+                gmailAccounts = notifications.gmailAccounts
+                gmailConnected = gmailAccounts.isNotEmpty()
                 val now = System.currentTimeMillis()
                 if (gmailConnected && (savedReplyCount == UNKNOWN_REPLY_COUNT ||
                         now - (lastReplyCheckAt ?: 0L) >= REPLY_CHECK_INTERVAL_MS)) {
@@ -349,10 +356,13 @@ internal class BroadStatusTab @Inject constructor(
             val listings = withContext(Dispatchers.IO) { service.loadAppliedListings() }
             appliedListings = listings
             loadError = false
-            emailResponses = withContext(Dispatchers.IO) { notifications.findReplies(listings) }
+            val scan = withContext(Dispatchers.IO) { notifications.findReplies(listings) }
+            emailResponses = scan.responses
+            gmailAccounts = notifications.gmailAccounts
+            gmailConnected = gmailAccounts.isNotEmpty()
             savedReplyCount = emailResponses.size
             emailScanComplete = true
-            gmailMessage = null
+            gmailMessage = scan.warnings.takeIf { it.isNotEmpty() }?.joinToString("\n")
         } catch (e: Exception) {
             savedReplyCount = FAILED_REPLY_CHECK
             gmailMessage = e.message ?: "Automatic Gmail scan failed."
@@ -391,6 +401,25 @@ private fun responseCountLabel(count: Int): String = when (count) {
     0 -> "No responses"
     1 -> "1 response"
     else -> "$count responses"
+}
+
+@Composable
+private fun GmailConnectedAccountRows(
+    accounts: List<String>,
+    isBusy: Boolean,
+    onDisconnect: (String) -> Unit
+) {
+    accounts.forEach { accountEmail ->
+        Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            SelectionContainer(Modifier.weight(1f)) {
+                Text(accountEmail, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            DisableSelection {
+                TextButton(onClick = { onDisconnect(accountEmail) }, enabled = !isBusy) { Text("Disconnect") }
+            }
+        }
+    }
 }
 
 @Composable

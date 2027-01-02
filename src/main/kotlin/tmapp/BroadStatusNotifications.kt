@@ -4,6 +4,7 @@ import tmapp.environment.*
 import javax.inject.Inject
 
 internal data class BroadStatusNotificationState(
+    val gmailAccounts: List<String>,
     val gmailConnected: Boolean,
     val hasGmailClientId: Boolean,
     val emailScanComplete: Boolean,
@@ -16,11 +17,12 @@ internal data class BroadStatusNotificationState(
 
 internal interface BroadStatusNotifications {
     val initialState: BroadStatusNotificationState
+    val gmailAccounts: List<String>
     val gmailConnected: Boolean
 
-    suspend fun connectGmail()
-    fun disconnectGmail()
-    fun findReplies(appliedListings: List<AppliedListing>): List<JobEmailResponse>
+    suspend fun connectGmail(): String
+    fun disconnectGmail(accountEmail: String)
+    fun findReplies(appliedListings: List<AppliedListing>): GmailReplyScan
     suspend fun checkRoverNotifications(): Int
     fun saveReplyCheck(checkedAt: Long, responseCount: Int)
     fun saveRoverCheck(checkedAt: Long, unreadCount: Int?)
@@ -31,8 +33,10 @@ internal class BroadStatusNotificationService @Inject constructor(
     private val preferences: PreferencesWrapper,
     private val rover: RoverNotificationService
 ) : BroadStatusNotifications {
+    override val gmailAccounts: List<String> get() = gmail.connectedAccounts
     override val gmailConnected: Boolean get() = gmail.isConnected
     override val initialState = BroadStatusNotificationState(
+        gmailAccounts = gmail.connectedAccounts,
         gmailConnected = gmail.isConnected,
         hasGmailClientId = gmail.hasClientId,
         emailScanComplete = false,
@@ -43,8 +47,8 @@ internal class BroadStatusNotificationService @Inject constructor(
         lastRoverCheckAt = preferences.getLong(ROVER_LAST_CHECK_KEY, 0L).takeIf { it > 0L }
     )
 
-    override suspend fun connectGmail() = gmail.connect()
-    override fun disconnectGmail() = gmail.disconnect()
+    override suspend fun connectGmail(): String = gmail.connect()
+    override fun disconnectGmail(accountEmail: String) = gmail.disconnect(accountEmail)
     override fun findReplies(appliedListings: List<AppliedListing>) = gmail.findReplies(appliedListings)
     override suspend fun checkRoverNotifications(): Int = rover.checkUnreadNotifications()
 
