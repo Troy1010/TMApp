@@ -11,6 +11,10 @@ If fs.FileExists(envFile) Then
     Set envReader = fs.OpenTextFile(envFile, 1, False)
     envValue = Trim(envReader.ReadAll)
     envReader.Close
+Else
+    Set envReader = fs.CreateTextFile(envFile, True)
+    envReader.Write "0"
+    envReader.Close
 End If
 envArgument = ""
 If envValue = "1" Then envArgument = " --dev-env-1"
