@@ -33,7 +33,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.awt.Desktop
 import java.net.URI
+import java.net.URLEncoder
 import java.net.http.HttpRequest
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
@@ -74,8 +76,11 @@ internal class TMAlgorithmService @Inject constructor(
 
         configuredChannels.channels.forEach { channel ->
             runCatching {
+                val reference = channel.idOrHandle.removePrefix("@")
+                val feedParameter = if (channel.idOrHandle.startsWith("@")) "user" else "channel_id"
+                val encodedReference = URLEncoder.encode(reference, StandardCharsets.UTF_8)
                 val request = HttpRequest.newBuilder()
-                    .uri(URI.create("https://www.youtube.com/feeds/videos.xml?channel_id=${channel.id}"))
+                    .uri(URI.create("https://www.youtube.com/feeds/videos.xml?$feedParameter=$encodedReference"))
                     .timeout(Duration.ofSeconds(20))
                     .header("User-Agent", "TMApp/1.0")
                     .GET()
@@ -107,6 +112,8 @@ internal class TMAlgorithmService @Inject constructor(
         return URI.create("https://www.youtube.com/watch_videos?video_ids=${firstFiveIds.joinToString(",")}")
     }
 
+    fun randomQueueUri(videos: List<TMAlgorithmVideo>): URI? = queueUri(videos.shuffled())
+
     private fun readWatchedVideoIds(): Set<String> = runCatching {
         gson.fromJson(preferences.get(WATCHED_VIDEO_IDS_KEY, "[]"), Array<String>::class.java)
             ?.toSet().orEmpty()
@@ -131,20 +138,22 @@ internal class TMAlgorithmService @Inject constructor(
                 if (line.isEmpty() || line.startsWith("#")) return@forEachIndexed
                 val separator = line.indexOf('|')
                 if (separator <= 0 || separator == line.lastIndex) {
-                    warnings += "$CHANNEL_SETTINGS_FILE line ${index + 1}: expected Channel Name | YouTube Channel ID."
+                    warnings += "$CHANNEL_SETTINGS_FILE line ${index + 1}: expected Channel Name | YouTube Channel ID or @handle."
                     return@forEachIndexed
                 }
                 val name = line.substring(0, separator).trim()
-                val id = line.substring(separator + 1).trim()
-                if (name.isBlank() || !id.matches(Regex("UC[A-Za-z0-9_-]{22}"))) {
-                    warnings += "$CHANNEL_SETTINGS_FILE line ${index + 1}: invalid channel name or channel ID."
+                val idOrHandle = line.substring(separator + 1).trim()
+                val isChannelId = idOrHandle.matches(Regex("UC[A-Za-z0-9_-]{22}"))
+                val isHandle = idOrHandle.matches(Regex("@[A-Za-z0-9._-]{3,30}"))
+                if (name.isBlank() || (!isChannelId && !isHandle)) {
+                    warnings += "$CHANNEL_SETTINGS_FILE line ${index + 1}: invalid channel name, channel ID, or @handle."
                     return@forEachIndexed
                 }
-                channels += Channel(name, id)
+                channels += Channel(name, idOrHandle)
             }
-        val distinctChannels = channels.distinctBy { it.id }
+        val distinctChannels = channels.distinctBy { it.idOrHandle }
         if (distinctChannels.isEmpty() && warnings.isEmpty()) {
-            warnings += "Add channels to $CHANNEL_SETTINGS_FILE using the format Channel Name | YouTube Channel ID."
+            warnings += "Add channels to $CHANNEL_SETTINGS_FILE using Channel Name | YouTube Channel ID or @handle."
         }
         return ChannelSettings(distinctChannels, warnings)
     }
@@ -180,7 +189,7 @@ internal class TMAlgorithmService @Inject constructor(
     private fun Element.textOf(localName: String): String? =
         getElementsByTagNameNS("*", localName).item(0)?.textContent?.trim()?.takeIf { it.isNotBlank() }
 
-    private data class Channel(val name: String, val id: String)
+    private data class Channel(val name: String, val idOrHandle: String)
     private data class ChannelSettings(val channels: List<Channel>, val warnings: List<String>)
 
     private companion object {
@@ -226,6 +235,14 @@ internal class TMAlgorithmTab @Inject constructor(
                             },
                             enabled = videos.isNotEmpty()
                         ) { Text("Open queue") }
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    algorithm.randomQueueUri(videos)?.let { Desktop.getDesktop().browse(it) }
+                                }.onFailure { loadError = it.message ?: "Couldn't open a random YouTube queue." }
+                            },
+                            enabled = videos.isNotEmpty()
+                        ) { Text("Random 5") }
                         FilledTonalButton(onClick = { scope.launch { refresh() } }, enabled = !isLoading) {
                             Text(if (isLoading) "Loading…" else "Refresh")
                         }
