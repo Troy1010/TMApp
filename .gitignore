@@ -7,3 +7,5 @@ build/
 *.env
 
 DevEnvSettings.txt
+
+settings.devenv.txt

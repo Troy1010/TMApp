@@ -1,2 +1,0 @@
-# Possible launchMode values are listed in DevEnvList.txt.
-launchMode = "Normal"
