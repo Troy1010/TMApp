@@ -6,7 +6,7 @@ A personal Kotlin/JVM desktop workspace with Material 3 task tabs, built with Co
 
 Double-click **Start TMApp.vbs** to open TMApp normally. The first launch builds the app if the distribution is missing.
 
-Double-click **Start TMApp - Possible DevEnv.vbs** to read the root-level **DevEnvSettings.txt** before launch: `0` starts normally; `1` starts in DevEnv1 with sample Gmail responses and Rover notifications; `2` starts in DevEnv2 with sample Gmail responses and a real Rover check. DevEnv1 and DevEnv2 use a fake stale Rover timestamp to trigger the automatic check on launch. Keyset_TM can switch modes by writing `0`, `1`, or `2` to this file before launching TMApp. Missing or invalid contents default to normal mode. The active DevEnv is shown in the window title. DevEnv1 does not access Gmail or launch Rover.
+Double-click **Start TMApp - Possible DevEnv.vbs** to read the root-level **settings.devenv.txt** before launch: `0` starts normally; `1` starts in DevEnv1 with sample Gmail responses and Rover notifications; `2` starts in DevEnv2 with sample Gmail responses and a real Rover check. DevEnv1 and DevEnv2 use a fake stale Rover timestamp to trigger the automatic check on launch. Keyset_TM can switch modes by writing `0`, `1`, or `2` to this file before launching TMApp. Missing or invalid contents default to normal mode. The active DevEnv is shown in the window title. DevEnv1 does not access Gmail or launch Rover.
 
 After editing source code, close TMApp and double-click **Rebuild TMApp.vbs**. It runs Gradle and reports success or failure. The next launch uses the updated build. JDK 17 is required for rebuilding. The scripts use JAVA_HOME or the default Android Studio JDK location. Build output is saved to %TEMP%\TMApp-build.log.
 

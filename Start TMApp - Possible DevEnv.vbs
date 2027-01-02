@@ -6,7 +6,7 @@ q = Chr(34)
 root = fs.GetParentFolderName(WScript.ScriptFullName)
 shell.CurrentDirectory = root
 envValue = "0"
-envFile = root & "\DevEnvSettings.txt"
+envFile = root & "\settings.devenv.txt"
 If fs.FileExists(envFile) Then
     Set envReader = fs.OpenTextFile(envFile, 1, False)
     envValue = Trim(envReader.ReadAll)
