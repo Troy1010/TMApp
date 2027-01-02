@@ -6,7 +6,6 @@ import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
-import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -14,6 +13,8 @@ import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
+import tmapp.environment.HttpClientWrapper
+import tmapp.environment.HttpClientWrapperImpl
 
 data class SearchResults(val jobs: List<Job>, val unavailable: List<String>)
 data class AppliedListing(
@@ -27,10 +28,13 @@ data class AppliedListing(
 )
 data class IgnoredListing(val job: Job, val note: String = "", val ignoredAt: Long = 0L)
 
-class JobSearchService {
+class JobSearchService internal constructor(private val client: HttpClientWrapper) {
+    constructor() : this(HttpClientWrapperImpl(
+        HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(12))
+            .followRedirects(HttpClient.Redirect.NORMAL).build()
+    ))
+
     private val cacheDir = Path.of(System.getProperty("user.home"), ".tmapp", "job-cache-v2")
-    private val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(12))
-        .followRedirects(HttpClient.Redirect.NORMAL).build()
     private val ttl = Duration.ofHours(6).toMillis()
     private val ignoredListingsFile = Path.of(System.getProperty("user.home"), ".tmapp", "ignored-job-listings.json")
     private val ignoredListingsLock = Any()
@@ -300,9 +304,9 @@ class JobSearchService {
         if (cached != null) return cached
         val request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(25))
             .header("User-Agent", "TMApp/1.0").GET().build()
-        val response = client.send(request, HttpResponse.BodyHandlers.ofString())
-        check(response.statusCode() == 200) { "HTTP ${response.statusCode()}" }
-        val body = response.body()
+        val response = client.send(request)
+        check(response.statusCode == 200) { "HTTP ${response.statusCode}" }
+        val body = response.body
         // Validate before caching an error page.
         JsonParser.parseString(body)
         runCatching {

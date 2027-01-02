@@ -146,19 +146,13 @@ internal class BroadStatusTab(private val notifications: BroadStatusNotification
                                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 if (gmailConnected) {
                                     LastReplyCheckLabel(lastCheckText)
-                                    initialNotifications.gmailConnectionLabel?.let {
-                                        Text(it, style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    if (initialNotifications.canDisconnectGmail) {
-                                        DisableSelection { TextButton(onClick = {
-                                            notifications.disconnectGmail()
-                                            gmailConnected = false
-                                            emailScanComplete = false
-                                            emailResponses = emptyList()
-                                            gmailMessage = "Gmail disconnected."
-                                        }, enabled = !gmailBusy) { Text("Disconnect") } }
-                                    }
+                                    DisableSelection { TextButton(onClick = {
+                                        notifications.disconnectGmail()
+                                        gmailConnected = false
+                                        emailScanComplete = false
+                                        emailResponses = emptyList()
+                                        gmailMessage = "Gmail disconnected."
+                                    }, enabled = !gmailBusy) { Text("Disconnect") } }
                                 } else {
                                     DisableSelection { Button(
                                         enabled = !gmailBusy && initialNotifications.hasGmailClientId,
@@ -186,19 +180,13 @@ internal class BroadStatusTab(private val notifications: BroadStatusNotification
                                     Column(horizontalAlignment = androidx.compose.ui.Alignment.End,
                                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         LastReplyCheckLabel(lastCheckText)
-                                        initialNotifications.gmailConnectionLabel?.let {
-                                            Text(it, style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                        if (initialNotifications.canDisconnectGmail) {
-                                            DisableSelection { TextButton(onClick = {
-                                                notifications.disconnectGmail()
-                                                gmailConnected = false
-                                                emailScanComplete = false
-                                                emailResponses = emptyList()
-                                                gmailMessage = "Gmail disconnected."
-                                            }, enabled = !gmailBusy) { Text("Disconnect") } }
-                                        }
+                                        DisableSelection { TextButton(onClick = {
+                                            notifications.disconnectGmail()
+                                            gmailConnected = false
+                                            emailScanComplete = false
+                                            emailResponses = emptyList()
+                                            gmailMessage = "Gmail disconnected."
+                                        }, enabled = !gmailBusy) { Text("Disconnect") } }
                                     }
                                 } else {
                                     DisableSelection { Button(
@@ -212,7 +200,7 @@ internal class BroadStatusTab(private val notifications: BroadStatusNotification
                 }
                     if (emailScanComplete) {
                         if (emailResponses.isNotEmpty()) {
-                            Text(initialNotifications.responseHeading, style = MaterialTheme.typography.titleSmall)
+                            Text("Possible job-related replies · verify each match", style = MaterialTheme.typography.titleSmall)
                             emailResponses.forEach { response ->
                                 HorizontalDivider()
                                 Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -224,7 +212,7 @@ internal class BroadStatusTab(private val notifications: BroadStatusNotification
                                     Text("$received · ${response.snippet}", style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     if (response.threadId.isBlank()) {
-                                        Text(initialNotifications.unlinkedMessageLabel,
+                                        Text("Open in Gmail",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     } else {

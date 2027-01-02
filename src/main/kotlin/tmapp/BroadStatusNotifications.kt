@@ -1,15 +1,11 @@
 package tmapp
 
-import kotlinx.coroutines.delay
+import tmapp.environment.*
 import java.util.prefs.Preferences
 
 internal data class BroadStatusNotificationState(
     val gmailConnected: Boolean,
     val hasGmailClientId: Boolean,
-    val canDisconnectGmail: Boolean,
-    val gmailConnectionLabel: String?,
-    val responseHeading: String,
-    val unlinkedMessageLabel: String,
     val emailScanComplete: Boolean,
     val emailResponses: List<JobEmailResponse>,
     val savedReplyCount: Int,
@@ -32,27 +28,40 @@ internal interface BroadStatusNotifications {
 
 internal object BroadStatusNotificationsFactory {
     fun create(devEnvironment: DevEnvironment): BroadStatusNotifications = when (devEnvironment) {
-        DevEnvironment.NORMAL -> LiveBroadStatusNotifications()
-        DevEnvironment.DEV_ENV_1 -> FakeBroadStatusNotifications(useRealRoverCheck = false)
-        DevEnvironment.DEV_ENV_2 -> FakeBroadStatusNotifications(useRealRoverCheck = true)
+        DevEnvironment.NORMAL -> BroadStatusNotificationService(
+            gmail = GmailService(),
+            preferences = PreferencesWrapperImpl(Preferences.userNodeForPackage(BroadStatusTab::class.java)),
+            rover = RoverAppService()
+        )
+
+        DevEnvironment.DEV_ENV_1 -> createFake(useRealRoverCheck = false)
+        DevEnvironment.DEV_ENV_2 -> createFake(useRealRoverCheck = true)
+    }
+
+    private fun createFake(useRealRoverCheck: Boolean): BroadStatusNotifications {
+        val preferences = FakePreferencesWrapper(useRealRoverCheck)
+        val rover = if (useRealRoverCheck) RoverAppService() else FakeRoverNotificationService()
+        val gmail = GmailService(
+            client = FakeGmailHttpClient.create(),
+            preferences = preferences,
+            clientIdOverride = FakeGmailHttpClient.CLIENT_ID,
+            httpServerFactory = FakeHttpServerFactory()
+        )
+        return BroadStatusNotificationService(gmail, preferences, rover)
     }
 }
 
 internal enum class DevEnvironment { NORMAL, DEV_ENV_1, DEV_ENV_2 }
 
-private class LiveBroadStatusNotifications : BroadStatusNotifications {
-    private val gmail = GmailService()
-    private val rover = RoverAppService()
-    private val preferences = Preferences.userNodeForPackage(BroadStatusTab::class.java)
-
+private class BroadStatusNotificationService(
+    private val gmail: GmailService,
+    private val preferences: PreferencesWrapper,
+    private val rover: RoverNotificationService
+) : BroadStatusNotifications {
     override val gmailConnected: Boolean get() = gmail.isConnected
     override val initialState = BroadStatusNotificationState(
         gmailConnected = gmail.isConnected,
         hasGmailClientId = gmail.hasClientId,
-        canDisconnectGmail = true,
-        gmailConnectionLabel = null,
-        responseHeading = "Possible job-related replies · verify each match",
-        unlinkedMessageLabel = "Open in Gmail",
         emailScanComplete = false,
         emailResponses = emptyList(),
         savedReplyCount = preferences.getInt(GMAIL_REPLY_COUNT_KEY, UNKNOWN_REPLY_COUNT),
@@ -77,93 +86,10 @@ private class LiveBroadStatusNotifications : BroadStatusNotifications {
     }
 }
 
-private class FakeBroadStatusNotifications(
-    private val useRealRoverCheck: Boolean
-) : BroadStatusNotifications {
-    private val fakeTime = System.currentTimeMillis()
-    private val rover = if (useRealRoverCheck) RoverAppService() else null
-    override val gmailConnected = true
-    override val initialState = BroadStatusNotificationState(
-        gmailConnected = true,
-        hasGmailClientId = false,
-        canDisconnectGmail = false,
-        gmailConnectionLabel = "Fake data mode",
-        responseHeading = "Fake responses",
-        unlinkedMessageLabel = "Fake message · no email opened",
-        emailScanComplete = true,
-        emailResponses = fakeResponses(fakeTime),
-        savedReplyCount = 2,
-        lastReplyCheckAt = fakeTime,
-        roverUnreadCount = if (useRealRoverCheck) null else 3,
-        // Keep the fake timestamp stale so startup exercises the automatic Rover check path.
-        lastRoverCheckAt = fakeTime - ROVER_CHECK_INTERVAL_MS - 1L
-    )
-
-    override suspend fun connectGmail() = Unit
-    override fun disconnectGmail() = Unit
-    override fun findReplies(appliedListings: List<AppliedListing>): List<JobEmailResponse> {
-        return fakeResponses(System.currentTimeMillis())
-    }
-
-    override suspend fun checkRoverNotifications(): Int {
-        rover?.let { return it.checkUnreadNotifications() }
-        delay(250)
-        return 3
-    }
-
-    override fun saveReplyCheck(checkedAt: Long, responseCount: Int) = Unit
-    override fun saveRoverCheck(checkedAt: Long, unreadCount: Int?) = Unit
-
-    private fun fakeResponses(now: Long): List<JobEmailResponse> {
-        val firstJob = Job(
-            title = "Android Developer",
-            company = "Demo Mobility",
-            location = "Remote",
-            url = "https://example.test/jobs/android-developer",
-            source = "Demo",
-            arrangement = "Remote",
-            employment = "Full Time",
-            salary = "\$100,000–\$120,000/yr",
-            description = "Fake listing for fake notification mode."
-        )
-        val secondJob = Job(
-            title = "Kotlin Software Engineer",
-            company = "Fake Systems",
-            location = "Remote",
-            url = "https://example.test/jobs/kotlin-engineer",
-            source = "Demo",
-            arrangement = "Remote",
-            employment = "Full Time",
-            salary = "\$95,000–\$115,000/yr",
-            description = "Fake listing for fake notification mode."
-        )
-        return listOf(
-            JobEmailResponse(
-                messageId = "demo-message-1",
-                threadId = "",
-                job = firstJob,
-                sender = "recruiting@demo-mobility.example.test",
-                subject = "We received your Android Developer application",
-                receivedAt = now - 45 * 60 * 1000L,
-                snippet = "Thanks for applying. Our recruiting team will review your application."
-            ),
-            JobEmailResponse(
-                messageId = "demo-message-2",
-                threadId = "",
-                job = secondJob,
-                sender = "careers@fake-systems.example.test",
-                subject = "Next steps for your Kotlin Engineer application",
-                receivedAt = now - 2 * 60 * 60 * 1000L,
-                snippet = "We would like to schedule an introductory conversation."
-            )
-        )
-    }
-}
-
 internal const val LAST_REPLY_CHECK_KEY = "gmailLastReplyCheckAt"
 internal const val GMAIL_REPLY_COUNT_KEY = "gmailLastReplyCount"
 internal const val UNKNOWN_REPLY_COUNT = -2
 internal const val FAILED_REPLY_CHECK = -1
-private const val ROVER_UNREAD_COUNT_KEY = "roverUnreadNotificationCount"
-private const val ROVER_LAST_CHECK_KEY = "roverLastNotificationCheckAt"
-private const val ROVER_CHECK_INTERVAL_MS = 3 * 60 * 60 * 1000L
+internal const val ROVER_UNREAD_COUNT_KEY = "roverUnreadNotificationCount"
+internal const val ROVER_LAST_CHECK_KEY = "roverLastNotificationCheckAt"
+internal const val ROVER_CHECK_INTERVAL_MS = 3 * 60 * 60 * 1000L

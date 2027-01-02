@@ -10,7 +10,6 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
-import java.net.http.HttpResponse
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -25,7 +24,12 @@ import java.util.Base64
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.prefs.Preferences
-import com.sun.net.httpserver.HttpServer
+import tmapp.environment.HttpClientWrapper
+import tmapp.environment.HttpClientWrapperImpl
+import tmapp.environment.HttpServerWrapper
+import tmapp.environment.HttpServerWrapperImpl
+import tmapp.environment.PreferencesWrapper
+import tmapp.environment.PreferencesWrapperImpl
 
 data class JobEmailResponse(
     val messageId: String,
@@ -38,14 +42,23 @@ data class JobEmailResponse(
 )
 
 /** Gmail integration is read-only and uses a local installed-app OAuth flow. */
-class GmailService {
-    private val preferences = Preferences.userNodeForPackage(GmailService::class.java)
-    private val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build()
+class GmailService internal constructor(
+    private val client: HttpClientWrapper,
+    private val preferences: PreferencesWrapper,
+    clientIdOverride: String? = null,
+    private val httpServerFactory: (InetSocketAddress, Int) -> HttpServerWrapper = HttpServerWrapperImpl::create
+) {
+    constructor() : this(
+        HttpClientWrapperImpl(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build()),
+        PreferencesWrapperImpl(Preferences.userNodeForPackage(GmailService::class.java))
+    )
+
     @Volatile private var accessToken: String? = null
     @Volatile private var accessTokenExpiresAt = 0L
 
-    private val gmailSettings = readGmailSettings()
-    private val clientIdFromFile: String? = gmailSettings[GMAIL_CLIENT_ID_KEY]?.trim()?.takeIf { it.isNotEmpty() }
+    private val gmailSettings = if (clientIdOverride == null) readGmailSettings() else emptyMap()
+    private val clientIdFromFile: String? = clientIdOverride?.trim()?.takeIf { it.isNotEmpty() }
+        ?: gmailSettings[GMAIL_CLIENT_ID_KEY]?.trim()?.takeIf { it.isNotEmpty() }
     val hasClientId: Boolean get() = clientIdFromFile != null
     private val clientSecret: String? = gmailSettings[GMAIL_CLIENT_SECRET_KEY]?.trim()?.takeIf { it.isNotEmpty() }
 
@@ -64,10 +77,10 @@ class GmailService {
             }
         }.toMap()
     }.getOrDefault(emptyMap())
-    val isConnected: Boolean get() = !preferences.get(REFRESH_TOKEN_KEY, null).isNullOrBlank()
+    val isConnected: Boolean get() = !preferences.get(GMAIL_REFRESH_TOKEN_KEY, null).isNullOrBlank()
 
     fun disconnect() {
-        preferences.remove(REFRESH_TOKEN_KEY)
+        preferences.remove(GMAIL_REFRESH_TOKEN_KEY)
         accessToken = null
         accessTokenExpiresAt = 0L
     }
@@ -83,27 +96,30 @@ class GmailService {
             MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(StandardCharsets.US_ASCII))
         )
         val state = randomUrlSafe(32)
-        val server = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0)
-        val redirectUri = "http://127.0.0.1:${server.address.port}/oauth2callback"
-        val codeResult = CompletableFuture<String>()
-        server.createContext("/oauth2callback") { exchange ->
-            val params = parseQuery(exchange.requestURI.rawQuery.orEmpty())
-            val code = params["code"]
-            val error = params["error"]
-            val response = if (code != null && params["state"] == state) {
-                codeResult.complete(code)
-                "TMApp is connected to Gmail. You can return to the app."
-            } else {
-                codeResult.completeExceptionally(IllegalStateException(error ?: "Google sign-in could not be verified."))
-                "TMApp could not complete Gmail sign-in. You can return to the app."
-            }
-            val bytes = "<html><body><p>$response</p></body></html>".toByteArray(StandardCharsets.UTF_8)
-            exchange.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
-            exchange.sendResponseHeaders(200, bytes.size.toLong())
-            exchange.responseBody.use { it.write(bytes) }
-        }
-        server.start()
+        val server = httpServerFactory(
+            InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0),
+            0
+        )
         try {
+            val redirectUri = "http://127.0.0.1:${server.port}/oauth2callback"
+            val codeResult = CompletableFuture<String>()
+            server.createContext("/oauth2callback") { exchange ->
+                val params = parseQuery(exchange.requestURI.rawQuery.orEmpty())
+                val code = params["code"]
+                val error = params["error"]
+                val response = if (code != null && params["state"] == state) {
+                    codeResult.complete(code)
+                    "TMApp is connected to Gmail. You can return to the app."
+                } else {
+                    codeResult.completeExceptionally(IllegalStateException(error ?: "Google sign-in could not be verified."))
+                    "TMApp could not complete Gmail sign-in. You can return to the app."
+                }
+                val bytes = "<html><body><p>$response</p></body></html>".toByteArray(StandardCharsets.UTF_8)
+                exchange.responseHeaders.add("Content-Type", "text/html; charset=utf-8")
+                exchange.sendResponseHeaders(200, bytes.size.toLong())
+                exchange.responseBody.use { it.write(bytes) }
+            }
+            server.start()
             val params = linkedMapOf(
                 "client_id" to clientId.trim(),
                 "redirect_uri" to redirectUri,
@@ -130,7 +146,7 @@ class GmailService {
             val root = JsonParser.parseString(tokenResponse).asJsonObject
             val refresh = root.get("refresh_token")?.takeUnless { it.isJsonNull }?.asString
                 ?: error("Google didn't return a refresh token. Try connecting again and accept read-only access.")
-            preferences.put(REFRESH_TOKEN_KEY, refresh)
+            preferences.put(GMAIL_REFRESH_TOKEN_KEY, refresh)
             saveAccessToken(root)
         } finally {
             server.stop(0)
@@ -187,26 +203,24 @@ class GmailService {
         val uri = URI.create("https://gmail.googleapis.com$path?$queryString")
         var response = client.send(
             HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(30))
-                .header("Authorization", "Bearer ${validAccessToken()}").GET().build(),
-            HttpResponse.BodyHandlers.ofString()
+                .header("Authorization", "Bearer ${validAccessToken()}").GET().build()
         )
-        if (response.statusCode() == 401) {
+        if (response.statusCode == 401) {
             accessToken = null
             response = client.send(
                 HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(30))
-                    .header("Authorization", "Bearer ${validAccessToken()}").GET().build(),
-                HttpResponse.BodyHandlers.ofString()
+                    .header("Authorization", "Bearer ${validAccessToken()}").GET().build()
             )
         }
-        check(response.statusCode() in 200..299) { "Gmail API returned ${response.statusCode()}: ${response.body().take(400)}" }
-        return response.body()
+        check(response.statusCode in 200..299) { "Gmail API returned ${response.statusCode}: ${response.body.take(400)}" }
+        return response.body
     }
 
     @Synchronized
     private fun validAccessToken(): String {
         val cached = accessToken
         if (!cached.isNullOrBlank() && System.currentTimeMillis() < accessTokenExpiresAt - 60_000) return cached
-        val refresh = preferences.get(REFRESH_TOKEN_KEY, null) ?: error("Gmail is not connected.")
+        val refresh = preferences.get(GMAIL_REFRESH_TOKEN_KEY, null) ?: error("Gmail is not connected.")
         val refreshParams = mutableMapOf(
             "client_id" to (clientIdFromFile ?: error("Add TMAPP_GMAIL_CLIENT_ID to gmail-client-secret.env, then restart TMApp.")),
             "refresh_token" to refresh,
@@ -228,9 +242,9 @@ class GmailService {
         val request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(30))
             .header("Content-Type", "application/x-www-form-urlencoded")
             .POST(HttpRequest.BodyPublishers.ofString(formEncode(values))).build()
-        val response = client.send(request, HttpResponse.BodyHandlers.ofString())
-        check(response.statusCode() in 200..299) { "Google OAuth returned ${response.statusCode()}: ${response.body().take(400)}" }
-        return response.body()
+        val response = client.send(request)
+        check(response.statusCode in 200..299) { "Google OAuth returned ${response.statusCode}: ${response.body.take(400)}" }
+        return response.body
     }
 
     private fun randomUrlSafe(length: Int): String {
@@ -255,8 +269,9 @@ class GmailService {
         private const val GMAIL_CLIENT_ID_KEY = "TMAPP_GMAIL_CLIENT_ID"
         private const val GMAIL_CLIENT_SECRET_KEY = "TMAPP_GMAIL_CLIENT_SECRET"
         private const val GMAIL_ENV_FILE = "gmail-client-secret.env"
-        private const val REFRESH_TOKEN_KEY = "gmailRefreshToken"
         private const val GMAIL_READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
         private const val TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
     }
 }
+
+internal const val GMAIL_REFRESH_TOKEN_KEY = "gmailRefreshToken"

@@ -1,13 +1,18 @@
-package tmapp
+package tmapp.environment
 
+import kotlinx.coroutines.delay
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.TimeUnit
 
+internal interface RoverNotificationService {
+    suspend fun checkUnreadNotifications(): Int
+}
+
 /** Opens the installed Rover Chrome app, reads its unread count, then closes the Rover window. */
-class RoverAppService {
-    fun checkUnreadNotifications(): Int {
+class RoverAppService : RoverNotificationService {
+    override suspend fun checkUnreadNotifications(): Int {
         check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
             "Rover notification checks are available on Windows."
         }
@@ -53,5 +58,12 @@ class RoverAppService {
             Files.deleteIfExists(script)
             throw error
         }
+    }
+}
+
+internal class FakeRoverNotificationService : RoverNotificationService {
+    override suspend fun checkUnreadNotifications(): Int {
+        delay(250)
+        return 3
     }
 }
